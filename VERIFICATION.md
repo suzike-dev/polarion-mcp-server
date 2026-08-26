@@ -1,6 +1,6 @@
 # Release verification
 
-Version: 0.2.1  
+Version: 0.2.2  
 Date: 2026-08-26
 
 ## Automated

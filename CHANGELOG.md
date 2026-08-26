@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.2] - 2026-08-26
+
+### Fixed
+
+- Replace the shell-dependent test glob with a Node-based test-file enumerator so `npm test` works on Windows and Linux with Node.js 20, 22, and 24.
+
 ## [0.2.1] - 2026-08-26
 
 ### Fixed
@@ -32,6 +38,7 @@ All notable changes to this project are documented in this file. The format foll
 
 - Initial read-only SOAP proof of concept.
 
+[0.2.2]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.2
 [0.2.1]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.1
 [0.2.0]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.0
 [0.1.0]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.1.0
