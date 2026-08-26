@@ -1,0 +1,648 @@
+import { XMLParser } from "fast-xml-parser";
+import { credentialsConfigured } from "./config.js";
+import type {
+  ConnectionStatus,
+  PolarionConfig,
+  PolarionCustomField,
+  PolarionDocument,
+  PolarionLink,
+  PolarionWorkItem,
+  WorkItemMutationResult
+} from "./types.js";
+
+type UnknownRecord = Record<string, unknown>;
+type FetchLike = typeof fetch;
+
+const SESSION_NAMESPACE = "http://ws.polarion.com/session";
+const SESSION_SERVICE_NAMESPACE = "http://ws.polarion.com/SessionWebService-impl";
+const TRACKER_SERVICE_NAMESPACE = "http://ws.polarion.com/TrackerWebService-impl";
+const PROJECT_SERVICE_NAMESPACE = "http://ws.polarion.com/ProjectWebService-impl";
+const TRACKER_TYPES_NAMESPACE = "http://ws.polarion.com/TrackerWebService-types";
+const COMMON_TYPES_NAMESPACE = "http://ws.polarion.com/types";
+const PROJECT_TYPES_NAMESPACE = "http://ws.polarion.com/ProjectWebService-types";
+
+const parser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: "@_",
+  removeNSPrefix: true,
+  parseTagValue: false,
+  processEntities: false,
+  trimValues: true
+});
+
+export function escapeXml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asArray(value: unknown): unknown[] {
+  if (value === undefined || value === null) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+function primitive(value: unknown): string | boolean | number | undefined {
+  if (typeof value === "string" || typeof value === "boolean" || typeof value === "number") {
+    return value;
+  }
+  if (isRecord(value)) {
+    const text = value["#text"];
+    if (typeof text === "string" || typeof text === "boolean" || typeof text === "number") {
+      return text;
+    }
+  }
+  return undefined;
+}
+
+function decodeXmlEntities(value: string): string {
+  const named: Record<string, string> = {
+    amp: "&",
+    apos: "'",
+    gt: ">",
+    lt: "<",
+    quot: '"'
+  };
+  return value.replace(
+    /&#x([0-9a-fA-F]+);|&#([0-9]+);|&(amp|apos|gt|lt|quot);/g,
+    (match, hex: string | undefined, decimal: string | undefined, entity: string | undefined) => {
+      if (entity) return named[entity] ?? match;
+      const codePoint = Number.parseInt(hex ?? decimal ?? "", hex ? 16 : 10);
+      if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) return match;
+      try {
+        return String.fromCodePoint(codePoint);
+      } catch {
+        return match;
+      }
+    }
+  );
+}
+
+function stringValue(value: unknown): string | undefined {
+  const result = primitive(value);
+  return result === undefined ? undefined : decodeXmlEntities(String(result));
+}
+
+function booleanValue(value: unknown): boolean | undefined {
+  const result = primitive(value);
+  if (typeof result === "boolean") return result;
+  if (result === "true") return true;
+  if (result === "false") return false;
+  return undefined;
+}
+
+function findFirstByKey(value: unknown, key: string): unknown {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findFirstByKey(item, key);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  if (!isRecord(value)) return undefined;
+  if (Object.hasOwn(value, key)) return value[key];
+  for (const child of Object.values(value)) {
+    const found = findFirstByKey(child, key);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+function collectIds(value: unknown, ids: Map<string, unknown>): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectIds(item, ids);
+    return;
+  }
+  if (!isRecord(value)) return;
+  const id = stringValue(value["@_id"]);
+  if (id) ids.set(id, value);
+  for (const child of Object.values(value)) collectIds(child, ids);
+}
+
+function resolveReferences(value: unknown, ids: Map<string, unknown>, seen = new Set<string>()): unknown {
+  if (Array.isArray(value)) return value.map((item) => resolveReferences(item, ids, seen));
+  if (!isRecord(value)) return value;
+
+  const href = stringValue(value["@_href"]);
+  if (href?.startsWith("#")) {
+    const id = href.slice(1);
+    if (seen.has(id)) return { unresolved_reference: id };
+    const target = ids.get(id);
+    if (target !== undefined) {
+      return resolveReferences(target, ids, new Set([...seen, id]));
+    }
+  }
+
+  const output: UnknownRecord = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (key === "@_id" || key === "@_href" || key.startsWith("@_xmlns")) continue;
+    output[key] = resolveReferences(child, ids, seen);
+  }
+  return output;
+}
+
+function extractFault(parsed: unknown): string | undefined {
+  const fault = findFirstByKey(parsed, "Fault");
+  if (!isRecord(fault)) return undefined;
+  return stringValue(fault.faultstring) ?? "Polarion SOAP request failed.";
+}
+
+export function unwrapSoapReturn(xml: string, returnTag: string): unknown {
+  const parsed = parser.parse(xml) as unknown;
+  const fault = extractFault(parsed);
+  if (fault) throw new Error(fault);
+
+  const ids = new Map<string, unknown>();
+  collectIds(parsed, ids);
+  const result = findFirstByKey(parsed, returnTag);
+  if (result === undefined) return undefined;
+  return resolveReferences(result, ids);
+}
+
+function enumId(value: unknown): string | undefined {
+  if (isRecord(value)) return stringValue(value.id);
+  return stringValue(value);
+}
+
+function textObject(value: unknown): {
+  content?: string | undefined;
+  type?: string | undefined;
+} {
+  if (!isRecord(value)) return { content: stringValue(value) };
+  return { content: stringValue(value.content), type: stringValue(value.type) };
+}
+
+function normalizeLinks(value: unknown): PolarionLink[] {
+  return asArray(value)
+    .filter(isRecord)
+    .map((link) => ({
+      role: enumId(link.role),
+      work_item_uri: stringValue(link.workItemURI),
+      revision: stringValue(link.revision),
+      suspect: booleanValue(link.suspect)
+    }))
+    .filter((link) => Object.values(link).some((entry) => entry !== undefined));
+}
+
+function normalizeCustomFields(value: unknown): PolarionCustomField[] {
+  return asArray(value)
+    .filter(isRecord)
+    .map((field) => ({ key: stringValue(field.key) ?? "", value: field.value }))
+    .filter((field) => field.key.length > 0);
+}
+
+export function normalizeWorkItem(value: unknown): PolarionWorkItem {
+  const item = isRecord(value) ? value : {};
+  const description = textObject(item.description);
+  return {
+    id: stringValue(item.id),
+    title: stringValue(item.title),
+    type: enumId(item.type),
+    status: enumId(item.status),
+    description: description.content,
+    description_type: description.type,
+    outline_number: stringValue(item.outlineNumber),
+    module_uri: stringValue(item.moduleURI),
+    location: stringValue(item.location),
+    uri: stringValue(item["@_uri"] ?? item.uri),
+    created: stringValue(item.created),
+    updated: stringValue(item.updated),
+    unresolvable: booleanValue(item["@_unresolvable"] ?? item.unresolvable),
+    linked_work_items: normalizeLinks(item.linkedWorkItems),
+    custom_fields: normalizeCustomFields(item.customFields)
+  };
+}
+
+export function normalizeDocument(value: unknown): PolarionDocument {
+  const item = isRecord(value) ? value : {};
+  return {
+    id: stringValue(item.id),
+    title: stringValue(item.title),
+    type: enumId(item.type),
+    status: enumId(item.status),
+    location: stringValue(item.location),
+    module_location: stringValue(item.moduleLocation),
+    module_name: stringValue(item.moduleName),
+    module_folder: stringValue(item.moduleFolder),
+    uri: stringValue(item["@_uri"] ?? item.uri),
+    updated: stringValue(item.updated)
+  };
+}
+
+function sanitizeError(message: string, config: PolarionConfig): string {
+  let result = message;
+  for (const secret of [config.password, config.accessToken]) {
+    if (secret) result = result.replaceAll(secret, "[REDACTED]");
+  }
+  return result.replace(/\s+/g, " ").trim();
+}
+
+function cookiePairs(headers: Headers): string | undefined {
+  const values = typeof headers.getSetCookie === "function" ? headers.getSetCookie() : [];
+  const fallback = headers.get("set-cookie");
+  const source = values.length > 0 ? values : fallback ? [fallback] : [];
+  const pairs = source
+    .map((entry) => entry.split(";", 1)[0]?.trim())
+    .filter((entry): entry is string => Boolean(entry));
+  return pairs.length > 0 ? pairs.join("; ") : undefined;
+}
+
+export class PolarionSoapClient {
+  private sessionId?: string;
+  private cookie?: string;
+  private authenticated = false;
+
+  public constructor(
+    private readonly config: PolarionConfig,
+    private readonly fetchImpl: FetchLike = fetch
+  ) {}
+
+  private serviceUrl(
+    service: "SessionWebService" | "TrackerWebService" | "ProjectWebService"
+  ): string {
+    return `${this.config.baseUrl}/ws/services/${service}`;
+  }
+
+  private async request(
+    service: "SessionWebService" | "TrackerWebService" | "ProjectWebService",
+    namespace: string,
+    operation: string,
+    body: string,
+    includeSession = true
+  ): Promise<string> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+    const sessionHeader =
+      includeSession && this.sessionId
+        ? `<pol:sessionID xmlns:pol="${SESSION_NAMESPACE}">${escapeXml(this.sessionId)}</pol:sessionID>`
+        : "";
+    const envelope = `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:svc="${namespace}" xmlns:trk="${TRACKER_TYPES_NAMESPACE}" xmlns:typ="${COMMON_TYPES_NAMESPACE}" xmlns:prj="${PROJECT_TYPES_NAMESPACE}">` +
+      `<soapenv:Header>${sessionHeader}</soapenv:Header>` +
+      `<soapenv:Body><svc:${operation}>${body}</svc:${operation}></soapenv:Body>` +
+      `</soapenv:Envelope>`;
+
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "text/xml; charset=utf-8",
+        SOAPAction: '""'
+      };
+      if (includeSession && this.cookie) headers.Cookie = this.cookie;
+
+      const response = await this.fetchImpl(this.serviceUrl(service), {
+        method: "POST",
+        headers,
+        body: envelope,
+        redirect: "error",
+        signal: controller.signal
+      });
+      const xml = await response.text();
+      const parsed = parser.parse(xml) as unknown;
+      const fault = extractFault(parsed);
+      if (fault) throw new Error(fault);
+      if (!response.ok) throw new Error(`Polarion returned HTTP ${response.status}.`);
+
+      const responseSessionId = stringValue(findFirstByKey(parsed, "sessionID"));
+      if (responseSessionId) this.sessionId = responseSessionId;
+      const responseCookie = cookiePairs(response.headers);
+      if (responseCookie) this.cookie = responseCookie;
+      return xml;
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new Error(`Polarion request timed out after ${this.config.timeoutMs} ms.`);
+      }
+      throw new Error(sanitizeError(message, this.config));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  public async authenticate(): Promise<void> {
+    if (this.authenticated) return;
+    if (!credentialsConfigured(this.config)) {
+      throw new Error(
+        this.config.authMode === "password"
+          ? "Polarion credentials are not configured. Set POLARION_USERNAME and POLARION_PASSWORD before starting Codex."
+          : "Polarion access token is not configured. Set POLARION_ACCESS_TOKEN before starting Codex."
+      );
+    }
+
+    let operation: string;
+    let body: string;
+    if (this.config.authMode === "access_token") {
+      operation = "logInWithToken";
+      body = `<svc:mechanism>AccessToken</svc:mechanism><svc:username></svc:username>` +
+        `<svc:token>${escapeXml(this.config.accessToken ?? "")}</svc:token>`;
+    } else {
+      operation = "logIn";
+      body = `<svc:userName>${escapeXml(this.config.username ?? "")}</svc:userName>` +
+        `<svc:password>${escapeXml(this.config.password ?? "")}</svc:password>`;
+    }
+    await this.request(
+      "SessionWebService",
+      SESSION_SERVICE_NAMESPACE,
+      operation,
+      body,
+      false
+    );
+    if (!this.sessionId) {
+      throw new Error("Polarion accepted the login request but did not return a SOAP session ID.");
+    }
+    this.authenticated = true;
+  }
+
+  public async status(): Promise<ConnectionStatus> {
+    const wsdlUrl = `${this.serviceUrl("TrackerWebService")}?wsdl`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+    let status = 0;
+    try {
+      const response = await this.fetchImpl(wsdlUrl, {
+        redirect: "error",
+        signal: controller.signal
+      });
+      status = response.status;
+      const reachable = response.ok;
+      const configured = credentialsConfigured(this.config);
+      let authenticated = false;
+      let message = reachable
+        ? "Tracker WSDL is reachable."
+        : `Tracker WSDL returned HTTP ${response.status}.`;
+      if (reachable && configured) {
+        try {
+          await this.authenticate();
+          authenticated = true;
+          message = "Tracker WSDL is reachable and SOAP authentication succeeded.";
+        } catch (error: unknown) {
+          message = `Tracker WSDL is reachable, but authentication failed: ${
+            error instanceof Error ? error.message : String(error)
+          }`;
+        }
+      } else if (reachable && !configured) {
+        message += " Credentials are not configured, so authenticated reads were not attempted.";
+      }
+      return {
+        server: this.config.baseUrl,
+        project_id: this.config.projectId,
+        wsdl_reachable: reachable,
+        wsdl_status: status,
+        authentication_mode: this.config.authMode,
+        credentials_configured: configured,
+        authenticated,
+        message
+      };
+    } catch (error: unknown) {
+      return {
+        server: this.config.baseUrl,
+        project_id: this.config.projectId,
+        wsdl_reachable: false,
+        wsdl_status: status,
+        authentication_mode: this.config.authMode,
+        credentials_configured: credentialsConfigured(this.config),
+        authenticated: false,
+        message: sanitizeError(error instanceof Error ? error.message : String(error), this.config)
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  public async getWorkItem(projectId: string, workItemId: string): Promise<PolarionWorkItem> {
+    await this.authenticate();
+    const xml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "getWorkItemById",
+      `<svc:projectId>${escapeXml(projectId)}</svc:projectId>` +
+        `<svc:workitemId>${escapeXml(workItemId)}</svc:workitemId>`
+    );
+    return normalizeWorkItem(unwrapSoapReturn(xml, "getWorkItemByIdReturn"));
+  }
+
+  public async getDocument(projectId: string, location: string): Promise<PolarionDocument> {
+    await this.authenticate();
+    const xml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "getModuleByLocation",
+      `<svc:projectId>${escapeXml(projectId)}</svc:projectId>` +
+        `<svc:location>${escapeXml(location)}</svc:location>`
+    );
+    return normalizeDocument(unwrapSoapReturn(xml, "getModuleByLocationReturn"));
+  }
+
+  public async queryWorkItems(
+    projectId: string,
+    query: string,
+    sort: string,
+    fields: string[],
+    resultsLimit: number
+  ): Promise<PolarionWorkItem[]> {
+    await this.authenticate();
+    const scopedQuery = `project.id:${projectId} AND (${query})`;
+    const fieldXml = fields.map((field) => `<svc:fields>${escapeXml(field)}</svc:fields>`).join("");
+    const xml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "queryWorkItemsLimited",
+      `<svc:query>${escapeXml(scopedQuery)}</svc:query>` +
+        `<svc:sort>${escapeXml(sort)}</svc:sort>${fieldXml}` +
+        `<svc:resultsLimit>${resultsLimit}</svc:resultsLimit>`
+    );
+    return asArray(unwrapSoapReturn(xml, "queryWorkItemsLimitedReturn")).map(normalizeWorkItem);
+  }
+
+  public async getDocumentWorkItems(
+    projectId: string,
+    location: string,
+    fields: string[]
+  ): Promise<{ document: PolarionDocument; items: PolarionWorkItem[] }> {
+    const document = await this.getDocument(projectId, location);
+    if (!document.uri) {
+      throw new Error(`Document '${location}' did not return a module URI.`);
+    }
+    const fieldXml = fields.map((field) => `<svc:fields>${escapeXml(field)}</svc:fields>`).join("");
+    const xml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "getModuleWorkItems",
+      `<svc:moduleURI>${escapeXml(document.uri)}</svc:moduleURI>` +
+        `<svc:parentWorkItemURI xsi:nil="true"/>` +
+        `<svc:deep>true</svc:deep>${fieldXml}`
+    );
+    const items = asArray(unwrapSoapReturn(xml, "getModuleWorkItemsReturn")).map(normalizeWorkItem);
+    return { document, items };
+  }
+
+  public async getWorkItemByUri(uri: string): Promise<PolarionWorkItem> {
+    await this.authenticate();
+    const xml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "getWorkItemByUri",
+      `<svc:uri>${escapeXml(uri)}</svc:uri>`
+    );
+    return normalizeWorkItem(unwrapSoapReturn(xml, "getWorkItemByUriReturn"));
+  }
+
+  private workItemContentXml(input: {
+    projectId?: string | undefined;
+    projectUri?: string | undefined;
+    uri?: string | undefined;
+    title?: string | undefined;
+    description?: string | undefined;
+    type?: string | undefined;
+    status?: string | undefined;
+  }): string {
+    const attributes = input.uri ? ` uri="${escapeXml(input.uri)}"` : "";
+    const fields: string[] = [];
+    if (input.description !== undefined) {
+      fields.push(
+        `<trk:description><typ:type>text/html</typ:type><typ:content>${escapeXml(input.description)}</typ:content><typ:contentLossy>false</typ:contentLossy></trk:description>`
+      );
+    }
+    if (input.projectId && input.projectUri) {
+      fields.push(
+        `<trk:project uri="${escapeXml(input.projectUri)}"><prj:id>${escapeXml(input.projectId)}</prj:id></trk:project>`
+      );
+    }
+    if (input.status !== undefined) {
+      fields.push(`<trk:status><trk:id>${escapeXml(input.status)}</trk:id></trk:status>`);
+    }
+    if (input.title !== undefined) fields.push(`<trk:title>${escapeXml(input.title)}</trk:title>`);
+    if (input.type !== undefined) {
+      fields.push(`<trk:type><trk:id>${escapeXml(input.type)}</trk:id></trk:type>`);
+    }
+    return `<svc:content${attributes}>${fields.join("")}</svc:content>`;
+  }
+
+  public async createWorkItem(input: {
+    projectId: string;
+    title: string;
+    description?: string | undefined;
+    type: string;
+    documentLocation?: string | undefined;
+  }): Promise<WorkItemMutationResult> {
+    await this.authenticate();
+    const project = await this.getProjectReference(input.projectId);
+    let operation = "createWorkItem";
+    let returnTag = "createWorkItemReturn";
+    let body = this.workItemContentXml({ ...input, projectUri: project.uri });
+    if (input.documentLocation) {
+      const document = await this.getDocument(input.projectId, input.documentLocation);
+      if (!document.uri) throw new Error(`Document '${input.documentLocation}' did not return a module URI.`);
+      operation = "createWorkItemInModule";
+      returnTag = "createWorkItemInModuleReturn";
+      const content = this.workItemContentXml({ ...input, projectUri: project.uri })
+        .replace(/^<svc:content/, "<svc:workItem")
+        .replace(/<\/svc:content>$/, "</svc:workItem>");
+      body = `<svc:moduleURI>${escapeXml(document.uri)}</svc:moduleURI><svc:parentWorkItemURI xsi:nil="true"/>${content}`;
+    }
+    const xml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      operation,
+      body
+    );
+    const uri = stringValue(unwrapSoapReturn(xml, returnTag));
+    if (!uri) throw new Error("Polarion created the work item but did not return its URI.");
+    let item: PolarionWorkItem | undefined;
+    try {
+      item = await this.getWorkItemByUri(uri);
+    } catch {
+      item = undefined;
+    }
+    return {
+      operation: "create",
+      project_id: input.projectId,
+      work_item_id: item?.id,
+      work_item_uri: uri,
+      document_location: input.documentLocation,
+      executed: true,
+      verified: Boolean(item?.id),
+      item
+    };
+  }
+
+  public async getProjectReference(projectId: string): Promise<{ id: string; uri: string }> {
+    await this.authenticate();
+    const xml = await this.request(
+      "ProjectWebService",
+      PROJECT_SERVICE_NAMESPACE,
+      "getProject",
+      `<svc:projectID>${escapeXml(projectId)}</svc:projectID>`
+    );
+    const value = unwrapSoapReturn(xml, "getProjectReturn");
+    if (!isRecord(value)) throw new Error(`Project '${projectId}' did not return project metadata.`);
+    const id = stringValue(value.id) ?? projectId;
+    const uri = stringValue(value["@_uri"] ?? value.uri);
+    if (!uri) throw new Error(`Project '${projectId}' did not return a project URI.`);
+    return { id, uri };
+  }
+
+  public async updateWorkItem(input: {
+    projectId: string;
+    workItemId: string;
+    title?: string | undefined;
+    description?: string | undefined;
+    type?: string | undefined;
+    status?: string | undefined;
+  }): Promise<WorkItemMutationResult> {
+    const current = await this.getWorkItem(input.projectId, input.workItemId);
+    if (!current.uri) throw new Error(`Work item '${input.workItemId}' did not return a URI.`);
+    const body = this.workItemContentXml({
+      uri: current.uri,
+      title: input.title,
+      description: input.description,
+      type: input.type,
+      status: input.status
+    });
+    await this.request("TrackerWebService", TRACKER_SERVICE_NAMESPACE, "updateWorkItem", body);
+    const item = await this.getWorkItem(input.projectId, input.workItemId);
+    return {
+      operation: "update",
+      project_id: input.projectId,
+      work_item_id: input.workItemId,
+      work_item_uri: current.uri,
+      executed: true,
+      verified: true,
+      item
+    };
+  }
+
+  public async deleteWorkItem(
+    projectId: string,
+    workItemId: string
+  ): Promise<WorkItemMutationResult> {
+    const current = await this.getWorkItem(projectId, workItemId);
+    if (!current.uri) throw new Error(`Work item '${workItemId}' did not return a URI.`);
+    await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "deleteWorkItem",
+      `<svc:workitemURI>${escapeXml(current.uri)}</svc:workitemURI>`
+    );
+    let verified = false;
+    try {
+      const tombstone = await this.getWorkItem(projectId, workItemId);
+      verified = tombstone.unresolvable === true || tombstone.id !== workItemId;
+    } catch {
+      verified = true;
+    }
+    return {
+      operation: "delete",
+      project_id: projectId,
+      work_item_id: workItemId,
+      work_item_uri: current.uri,
+      executed: true,
+      verified
+    };
+  }
+}
