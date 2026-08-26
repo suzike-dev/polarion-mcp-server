@@ -1,0 +1,14 @@
+node_modules/
+coverage/
+src/test/
+src/scripts/live-write-self-test.ts
+src/scripts/secure-integration-test.ts
+src/scripts/check-work-items.ts
+dist/scripts/live-write-self-test.*
+dist/scripts/secure-integration-test.*
+dist/scripts/check-work-items.*
+.github/
+docs/verification-private/
+VERIFICATION.md
+*.log
+*.tgz
