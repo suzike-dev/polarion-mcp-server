@@ -1,7 +1,7 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.2.0-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.1-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 

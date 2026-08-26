@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-08-26
+
+### Fixed
+
+- Include `src/`, tests, `tsconfig.json`, and npm's publishable `npm-shrinkwrap.json` lockfile in the GitHub Release package so the bundled installer can run `npm ci`, compile, and test from the extracted artifact.
+
 ## [0.2.0] - 2026-08-26
 
 ### Added
@@ -26,5 +32,6 @@ All notable changes to this project are documented in this file. The format foll
 
 - Initial read-only SOAP proof of concept.
 
+[0.2.1]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.1
 [0.2.0]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.0
 [0.1.0]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.1.0

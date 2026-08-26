@@ -1,6 +1,6 @@
 {
   "name": "polarion-mcp-server",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": false,
   "type": "module",
   "description": "A guarded Model Context Protocol server for Polarion SOAP Web Services",
@@ -17,8 +17,12 @@
   "main": "dist/index.js",
   "files": [
     "dist/",
+    "src/",
     "scripts/",
     "docs/",
+    "tsconfig.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
     "README.md",
     "CHANGELOG.md",
     "SECURITY.md",
