@@ -1,7 +1,7 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.2.3-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.4-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
@@ -12,6 +12,8 @@
 ![Polarion MCP 能力全景](docs/images/capability-overview.svg)
 
 上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，27 个工具覆盖需求治理全生命周期，并通过受控 SOAP 写入与 MATLAB/Simulink 外置追踪形成闭环。所有写操作共用同一套确认、范围、漂移预检和独立回读机制。
+
+高频写入场景中，已经支持在指定 Polarion LiveDoc 内创建需求、任务等工作项，选择性修改已有工作项，以及精确确认后删除。基于需求生成测试用例目前为部分支持：Agent 可以生成标题和描述，并按项目已有类型创建普通 `testcase` 工作项；结构化测试步骤、自定义测试字段及需求到用例的一键追踪尚未实现，不能把通用工作项创建当作完整测试用例自动化。
 
 ## 主要能力
 
