@@ -83,6 +83,40 @@ export interface PolarionAttachment {
   uri?: string | undefined;
 }
 
+export interface PolarionHyperlink {
+  role?: string | undefined;
+  uri?: string | undefined;
+}
+
+export interface PolarionHistoryChange {
+  revision?: string | undefined;
+  date?: string | undefined;
+  user?: PolarionUserSummary | undefined;
+  creation?: boolean | undefined;
+  empty?: boolean | undefined;
+  invalid?: boolean | undefined;
+  diffs: Array<{
+    field_name?: string | undefined;
+    before?: unknown | undefined;
+    after?: unknown | undefined;
+    added?: unknown | undefined;
+    removed?: unknown | undefined;
+    collection?: boolean | undefined;
+  }>;
+}
+
+export interface PolarionBaseline {
+  id?: string | undefined;
+  name?: string | undefined;
+  description?: string | undefined;
+  base_revision?: string | undefined;
+  base_object_uri?: string | undefined;
+  project_id?: string | undefined;
+  author?: PolarionUserSummary | undefined;
+  uri?: string | undefined;
+  unresolvable?: boolean | undefined;
+}
+
 export interface PolarionWorkflowAction {
   action_id?: number | undefined;
   action_name?: string | undefined;
@@ -152,6 +186,7 @@ export interface PolarionWorkItem {
   comments: PolarionComment[];
   approvals: PolarionApproval[];
   attachments: PolarionAttachment[];
+  hyperlinks: PolarionHyperlink[];
   unresolvable?: boolean | undefined;
   linked_work_items: PolarionLink[];
   custom_fields: PolarionCustomField[];

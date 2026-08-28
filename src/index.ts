@@ -914,6 +914,197 @@ export function createServer(): McpServer {
     }
   );
 
+  server.registerTool(
+    "polarion_get_current_user",
+    {
+      title: "读取当前 Polarion 用户",
+      description: "当用户要确认当前 MCP 以哪个 Polarion 账号运行、核对审计身份或排查权限时使用；该工具只读，口令认证时返回配置账号的公开用户信息。",
+      inputSchema: z.object({ response_format: responseFormatSchema }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ response_format }) => {
+      try {
+        const user = await client.getCurrentUser();
+        return { content: [{ type: "text", text: textResult(user, `当前 Polarion 用户：${user.name ?? user.id ?? "未知"}（${user.id ?? "无 ID"}）`, response_format as ResponseFormat) }], structuredContent: user };
+      } catch (error: unknown) { return errorResult("当前用户读取", error); }
+    }
+  );
+
+  server.registerTool(
+    "polarion_list_project_users",
+    {
+      title: "列出 Polarion 项目用户",
+      description: "当用户要查找项目成员、审批人或负责人 ID，或准备分配工作项但不确定账号时使用；该工具只读，不会改变成员或权限。",
+      inputSchema: z.object({ project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ project_id, polarion_url, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const users = await client.listProjectUsers(context.projectId);
+        const data = { project_id: context.projectId, count: users.length, users };
+        return { content: [{ type: "text", text: textResult(data, `项目 ${context.projectId} 共 ${users.length} 个用户。`, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) { return errorResult("项目用户读取", error); }
+    }
+  );
+
+  server.registerTool(
+    "polarion_list_allowed_assignees",
+    {
+      title: "列出工作项允许的负责人",
+      description: "当用户准备给某个工作项分配负责人，或排查某账号为何不能被分配时使用；返回该工作项当前允许的负责人列表，不执行分配。",
+      inputSchema: z.object({ work_item_id: workItemIdSchema, project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ work_item_id, project_id, polarion_url, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const users = await client.listAllowedAssignees(context.projectId, work_item_id);
+        const data = { project_id: context.projectId, work_item_id, count: users.length, users };
+        return { content: [{ type: "text", text: textResult(data, `工作项 ${work_item_id} 可分配给 ${users.length} 个用户。`, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) { return errorResult("允许负责人读取", error); }
+    }
+  );
+
+  server.registerTool(
+    "polarion_manage_work_item_assignee",
+    {
+      title: "维护工作项负责人",
+      description: "当用户明确要求给既有工作项增加或移除负责人时使用；建议先读取允许负责人。执行前必须精确确认 ASSIGNEE:<projectId>:<workItemId>:<add|remove>:<userId>。",
+      inputSchema: z.object({ work_item_id: workItemIdSchema, user_id: z.string().min(1).max(100), operation: z.enum(["add", "remove"]), confirmation: z.string().min(1).max(500), project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
+      annotations: updateAnnotations
+    },
+    async ({ work_item_id, user_id, operation, confirmation, project_id, polarion_url, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url, requireExplicit: true });
+        requireWriteConfirmation(confirmation, `ASSIGNEE:${context.projectId}:${work_item_id}:${operation}:${user_id}`); requireWriteAccess(config, context.projectId);
+        const result = await client.manageAssignee({ projectId: context.projectId, workItemId: work_item_id, userId: user_id, operation });
+        return { content: [{ type: "text", text: textResult(result, `负责人${operation === "add" ? "增加" : "移除"}${result.verified ? "并回读验证完成" : "后回读不一致"}。`, response_format as ResponseFormat) }], structuredContent: result };
+      } catch (error: unknown) { return errorResult("负责人维护", error); }
+    }
+  );
+
+  server.registerTool(
+    "polarion_manage_work_item_approval",
+    {
+      title: "维护工作项审批",
+      description: "当用户明确要求增加审批人、设置审批状态或移除审批人时使用；执行前必须精确确认 APPROVAL:<projectId>:<workItemId>:<operation>:<userId>:<status-or-none>。",
+      inputSchema: z.object({ work_item_id: workItemIdSchema, user_id: z.string().min(1).max(100), operation: z.enum(["add", "set_status", "remove"]), status: z.string().min(1).max(100).optional(), confirmation: z.string().min(1).max(500), project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
+      annotations: updateAnnotations
+    },
+    async ({ work_item_id, user_id, operation, status, confirmation, project_id, polarion_url, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url, requireExplicit: true });
+        requireWriteConfirmation(confirmation, `APPROVAL:${context.projectId}:${work_item_id}:${operation}:${user_id}:${status ?? "none"}`); requireWriteAccess(config, context.projectId);
+        const result = await client.manageApproval({ projectId: context.projectId, workItemId: work_item_id, userId: user_id, operation, status });
+        return { content: [{ type: "text", text: textResult(result, `审批维护${result.verified ? "并回读验证完成" : "后回读不一致"}。`, response_format as ResponseFormat) }], structuredContent: result };
+      } catch (error: unknown) { return errorResult("审批维护", error); }
+    }
+  );
+
+  server.registerTool(
+    "polarion_manage_work_item_attachment",
+    {
+      title: "维护工作项附件",
+      description: "当用户明确要求上传、新版本替换或删除工作项附件/验证证据时使用；只接受 Base64 内容。执行前必须精确确认 ATTACHMENT:<projectId>:<workItemId>:<operation>:<attachmentId-or-new>。",
+      inputSchema: z.object({ work_item_id: workItemIdSchema, operation: z.enum(["create", "update", "delete"]), attachment_id: z.string().min(1).max(200).optional(), file_name: z.string().min(1).max(255).optional(), title: z.string().max(500).optional(), data_base64: z.string().max(20_000_000).optional(), confirmation: z.string().min(1).max(500), project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
+      annotations: updateAnnotations
+    },
+    async ({ work_item_id, operation, attachment_id, file_name, title, data_base64, confirmation, project_id, polarion_url, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url, requireExplicit: true });
+        requireWriteConfirmation(confirmation, `ATTACHMENT:${context.projectId}:${work_item_id}:${operation}:${attachment_id ?? "new"}`); requireWriteAccess(config, context.projectId);
+        if (data_base64 && !/^[A-Za-z0-9+/]*={0,2}$/.test(data_base64)) throw new Error("data_base64 is not valid Base64 text.");
+        const result = await client.manageAttachment({ projectId: context.projectId, workItemId: work_item_id, operation, attachmentId: attachment_id, fileName: file_name, title, dataBase64: data_base64 });
+        return { content: [{ type: "text", text: textResult(result, `附件${operation}操作${result.verified ? "并回读验证完成" : "后回读不一致"}。`, response_format as ResponseFormat) }], structuredContent: result };
+      } catch (error: unknown) { return errorResult("附件维护", error); }
+    }
+  );
+
+  server.registerTool(
+    "polarion_get_work_item_history",
+    {
+      title: "读取工作项变更历史",
+      description: "当用户要审计需求何时、由谁、改了哪些字段，或生成变更影响分析时使用；该工具只读，不修改历史或工作项。",
+      inputSchema: z.object({ work_item_id: workItemIdSchema, project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ work_item_id, project_id, polarion_url, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const changes = await client.getWorkItemHistory(context.projectId, work_item_id);
+        const data = { project_id: context.projectId, work_item_id, count: changes.length, changes };
+        return { content: [{ type: "text", text: textResult(data, `工作项 ${work_item_id} 共 ${changes.length} 条历史变更。`, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) { return errorResult("历史读取", error); }
+    }
+  );
+
+  server.registerTool(
+    "polarion_query_baselines",
+    {
+      title: "查询 Polarion 基线",
+      description: "当用户要盘点项目基线、核对需求基准版本或为审查报告选择比较基线时使用；当前仅提供只读查询，不创建、修改或删除基线。",
+      inputSchema: z.object({ query: z.string().min(1).max(1000), sort: z.string().min(1).max(100).default("name"), response_format: responseFormatSchema }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ query, sort, response_format }) => {
+      try {
+        const baselines = await client.queryBaselines(query, sort);
+        const data = { count: baselines.length, baselines };
+        return { content: [{ type: "text", text: textResult(data, `查询到 ${baselines.length} 条 Polarion 基线。`, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) { return errorResult("基线查询", error); }
+    }
+  );
+
+  server.registerTool(
+    "polarion_manage_simulink_trace",
+    {
+      title: "维护 Polarion 与 Simulink 追踪入口",
+      description: "当用户明确要求把 Simulink 模型、子系统、块或测试的可导航 URL 挂到 Polarion 工作项，或解除该入口时使用；Simulink 侧链接应外置保存到 .slmx。执行前必须精确确认 SIMULINK_TRACE:<projectId>:<workItemId>:<add|remove>:<url>。",
+      inputSchema: z.object({ work_item_id: workItemIdSchema, operation: z.enum(["add", "remove"]), url: z.url().max(4000), role: z.string().min(1).max(100).optional(), confirmation: z.string().min(1).max(5000), project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
+      annotations: updateAnnotations
+    },
+    async ({ work_item_id, operation, url, role, confirmation, project_id, polarion_url, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url, requireExplicit: true });
+        requireWriteConfirmation(confirmation, `SIMULINK_TRACE:${context.projectId}:${work_item_id}:${operation}:${url}`); requireWriteAccess(config, context.projectId);
+        const result = await client.manageHyperlink({ projectId: context.projectId, workItemId: work_item_id, operation, url, role });
+        return { content: [{ type: "text", text: textResult(result, `Simulink 追踪入口${operation === "add" ? "建立" : "解除"}${result.verified ? "并回读验证完成" : "后回读不一致"}。`, response_format as ResponseFormat) }], structuredContent: result };
+      } catch (error: unknown) { return errorResult("Simulink 追踪入口维护", error); }
+    }
+  );
+
+  server.registerTool(
+    "polarion_batch_workflow",
+    {
+      title: "预检或批量执行工作流",
+      description: "当用户要把一组工作项批量提交、批准或发布时使用；execute=false 只做全量预检，execute=true 仅在全部工作项均允许该动作后逐项执行并回读。执行前必须精确确认 BATCH_WORKFLOW:<projectId>:<actionId>:<count>。",
+      inputSchema: z.object({ work_item_ids: z.array(workItemIdSchema).min(1).max(50), action_id: z.number().int().nonnegative(), execute: z.boolean().default(false), confirmation: z.string().max(500).optional(), project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
+      annotations: updateAnnotations
+    },
+    async ({ work_item_ids, action_id, execute, confirmation, project_id, polarion_url, response_format }) => {
+      try {
+        const ids = [...new Set(work_item_ids)];
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url, requireExplicit: execute });
+        if (execute) {
+          requireWriteConfirmation(confirmation ?? "", `BATCH_WORKFLOW:${context.projectId}:${action_id}:${ids.length}`);
+          requireWriteAccess(config, context.projectId);
+        }
+        const preflight = await Promise.all(ids.map(async (id) => { const actions = await client.listWorkItemWorkflowActions(context.projectId, id); return { work_item_id: id, current_status: actions.current_status, available: actions.available.some((action) => action.action_id === action_id) }; }));
+        const blocked = preflight.filter((entry) => !entry.available);
+        if (!execute) {
+          const data = { project_id: context.projectId, action_id, execute: false, ready: blocked.length === 0, preflight };
+          return { content: [{ type: "text", text: textResult(data, `批量工作流预检：${ids.length - blocked.length}/${ids.length} 项可执行。`, response_format as ResponseFormat) }], structuredContent: data };
+        }
+        if (blocked.length > 0) throw new Error(`Batch preflight failed for: ${blocked.map((entry) => entry.work_item_id).join(", ")}. No workflow action was executed.`);
+        const results = [];
+        for (const id of ids) results.push(await client.performWorkItemWorkflowAction({ projectId: context.projectId, workItemId: id, actionId: action_id }));
+        const data = { project_id: context.projectId, action_id, execute: true, count: results.length, verified: results.every((entry) => entry.verified), results };
+        return { content: [{ type: "text", text: textResult(data, `批量工作流已执行 ${results.length} 项，${data.verified ? "全部回读通过" : "存在回读不一致"}。`, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) { return errorResult("批量工作流", error); }
+    }
+  );
+
   return server;
 }
 

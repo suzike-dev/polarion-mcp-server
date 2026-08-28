@@ -124,6 +124,32 @@ Confirmation must be `DELETE:<projectId>:<workItemId>`. A returned tombstone wit
 
 触发场景：用户明确要求永久删除准确指定的工作项；关闭、作废或修改状态时应使用更新工具。
 
+## 人员与负责人
+
+- `polarion_get_current_user`：当需要确认 MCP 的审计身份或排查权限时使用。
+- `polarion_list_project_users`：当需要查找项目成员、负责人或审批人的用户 ID 时使用。
+- `polarion_list_allowed_assignees`：当准备分配负责人或排查不可分配原因时使用。
+- `polarion_manage_work_item_assignee`：当用户明确要求增加或移除负责人时使用；确认值为 `ASSIGNEE:<projectId>:<workItemId>:<add|remove>:<userId>`。
+
+## 审批、附件与审计
+
+- `polarion_manage_work_item_approval`：增加审批人、设置审批状态或移除审批人；确认值为 `APPROVAL:<projectId>:<workItemId>:<operation>:<userId>:<status-or-none>`。
+- `polarion_manage_work_item_attachment`：创建、替换或删除验证证据附件；内容使用 Base64，确认值为 `ATTACHMENT:<projectId>:<workItemId>:<operation>:<attachmentId-or-new>`。
+- `polarion_get_work_item_history`：读取 revision、操作者、时间和字段前后值，用于变更影响分析。
+- `polarion_query_baselines`：按 Polarion 查询表达式读取基线；v1.0.0 不提供基线写入。
+
+以上工具分别在用户明确要求维护审批/附件，或审计变更历史和版本基准时触发。附件删除、审批移除仍受目标 Polarion 权限和审计规则约束。
+
+## `polarion_batch_workflow`
+
+当用户要批量提交、批准或发布一组工作项时使用。`execute=false` 对最多 50 项做全量预检；`execute=true` 先验证精确确认和写入策略，再在所有工作项均声明动作可用后逐项执行与回读。确认值为 `BATCH_WORKFLOW:<projectId>:<actionId>:<count>`。Polarion 仍可能在执行阶段因负责人、解决结果等动态业务必填条件拒绝动作，返回结果会明确标识已执行项和失败项。
+
+## `polarion_manage_simulink_trace`
+
+当用户要把 Simulink 模型、子系统、块、Stateflow 对象或测试结果的可导航 URL 挂到 Polarion 工作项，或解除该入口时使用。新增时必须提供项目内有效的超链接角色（通常为 `implements` 或 `verifies`），确认值为 `SIMULINK_TRACE:<projectId>:<workItemId>:<add|remove>:<url>`。
+
+模型侧配套函数位于 `matlab/`：`polarionLinkSimulink` 建立 URL 直链并保存到外部 `~mdl.slmx`，`polarionAuditSimulinkLinks` 只读盘点模型链接。正式批量关联前应先审核需求—模型映射清单。
+
 ## Error classes
 
 - Configuration: missing base URL, credentials, project, or document location.

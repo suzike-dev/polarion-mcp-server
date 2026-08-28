@@ -44,7 +44,7 @@ const transport = new StdioClientTransport({
   ],
   env: childEnv
 });
-const client = new Client({ name: "polarion-secure-integration-test", version: "0.6.0" });
+const client = new Client({ name: "polarion-secure-integration-test", version: "1.0.0" });
 
 try {
   await client.connect(transport);
@@ -57,6 +57,10 @@ try {
   if (status.writes_enabled !== false) {
     throw new Error("Read-only integration test requires POLARION_WRITES_ENABLED=false.");
   }
+  const currentUser = structured(
+    await client.callTool({ name: "polarion_get_current_user", arguments: { response_format: "json" } })
+  );
+  if (typeof currentUser.id !== "string") throw new Error("Current Polarion user did not return an ID.");
 
   let guardedWritesRejected: Record<string, boolean> | undefined;
   if (projectId) {
@@ -94,6 +98,26 @@ try {
       {
         name: "polarion_perform_work_item_action",
         arguments: { project_id: projectId, work_item_id: dummyId, action_id: 1, confirmation: `WORKFLOW:${projectId}:${dummyId}:1` }
+      },
+      {
+        name: "polarion_manage_work_item_assignee",
+        arguments: { project_id: projectId, work_item_id: dummyId, user_id: "nobody", operation: "add", confirmation: `ASSIGNEE:${projectId}:${dummyId}:add:nobody` }
+      },
+      {
+        name: "polarion_manage_work_item_approval",
+        arguments: { project_id: projectId, work_item_id: dummyId, user_id: "nobody", operation: "add", confirmation: `APPROVAL:${projectId}:${dummyId}:add:nobody:none` }
+      },
+      {
+        name: "polarion_manage_work_item_attachment",
+        arguments: { project_id: projectId, work_item_id: dummyId, operation: "create", file_name: "never.txt", title: "never", data_base64: "bmV2ZXI=", confirmation: `ATTACHMENT:${projectId}:${dummyId}:create:new` }
+      },
+      {
+        name: "polarion_manage_simulink_trace",
+        arguments: { project_id: projectId, work_item_id: dummyId, operation: "add", url: "https://example.invalid/model", role: "implements", confirmation: `SIMULINK_TRACE:${projectId}:${dummyId}:add:https://example.invalid/model` }
+      },
+      {
+        name: "polarion_batch_workflow",
+        arguments: { project_id: projectId, work_item_ids: [dummyId], action_id: 1, execute: true, confirmation: `BATCH_WORKFLOW:${projectId}:1:1` }
       }
     ] as const;
     guardedWritesRejected = {};
@@ -111,6 +135,7 @@ try {
   }
 
   let linkRoleSummary: UnknownRecord | undefined;
+  let baselineSummary: UnknownRecord | undefined;
   if (projectId) {
     const roleResult = structured(
       await client.callTool({
@@ -127,6 +152,16 @@ try {
             .filter((id): id is string => typeof id === "string")
         : []
     };
+    const projectUsers = structured(await client.callTool({
+      name: "polarion_list_project_users",
+      arguments: { project_id: projectId, response_format: "json" }
+    }));
+    linkRoleSummary.project_user_count = projectUsers.count;
+    const baselines = structured(await client.callTool({
+      name: "polarion_query_baselines",
+      arguments: { query: `project.id:${projectId}`, sort: "name", response_format: "json" }
+    }));
+    baselineSummary = { count: baselines.count };
   }
 
   let documentSummary: UnknownRecord | undefined;
@@ -182,6 +217,14 @@ try {
         arguments: { project_id: projectId, work_item_id: workItemId, response_format: "json" }
       })
     );
+    const allowedAssignees = structured(await client.callTool({
+      name: "polarion_list_allowed_assignees",
+      arguments: { project_id: projectId, work_item_id: workItemId, response_format: "json" }
+    }));
+    const history = structured(await client.callTool({
+      name: "polarion_get_work_item_history",
+      arguments: { project_id: projectId, work_item_id: workItemId, response_format: "json" }
+    }));
     workItemSummary = {
       id_matches: item.id === workItemId,
       title_present: typeof item.title === "string",
@@ -194,6 +237,8 @@ try {
       query_count: query.count,
       available_action_count: Array.isArray(workflowActions.available) ? workflowActions.available.length : 0,
       unavailable_action_count: Array.isArray(workflowActions.unavailable) ? workflowActions.unavailable.length : 0
+      ,allowed_assignee_count: allowedAssignees.count
+      ,history_change_count: history.count
     };
   }
 
@@ -201,9 +246,11 @@ try {
     `${JSON.stringify(
       {
         authenticated: true,
+        current_user_id_present: true,
         writes_enabled: false,
         correctly_confirmed_mutations_rejected_by_read_only_mode: guardedWritesRejected,
         link_roles: linkRoleSummary,
+        baselines: baselineSummary,
         document: documentSummary,
         work_item: workItemSummary
       },

@@ -1,11 +1,11 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.6.0-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.0-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
-一个开源、可安装、带写入防护的 Polarion Model Context Protocol（MCP）服务器。它通过目标 Polarion 安装自带的 SOAP Web Services 读取 LiveDoc、工作项和追踪关系，并在明确确认后执行创建、修改、删除、评论、正式工作流动作以及追踪关系维护。
+一个开源、可安装、带写入防护的 Polarion Model Context Protocol（MCP）服务器。它通过目标 Polarion 安装自带的 SOAP Web Services 打通需求、人员、审批、附件、历史、基线、工作流和追踪关系，并提供 Polarion ↔ Simulink 外置追踪桥接能力。
 
 > Windows 提供一键安装和 DPAPI 凭据加密。Linux/macOS 可以使用 Node.js 与环境变量手动运行。仓库不包含任何账号、密码、token、cookie、私有服务器地址、项目 ID 或需求正文。
 
@@ -15,27 +15,30 @@
 
 ![Tool map](docs/images/tool-map.svg)
 
-| 工具 | 作用 | 副作用 |
+| 能力组 | 工具 | 说明 |
 |---|---|---|
-| `polarion_status` | 检查 WSDL、凭据和 SOAP 认证 | 无 |
-| `polarion_get_document` | 读取 LiveDoc/Module 元数据 | 无 |
-| `polarion_list_document_requirements` | 分页读取文档内工作项 | 无 |
-| `polarion_get_work_item` | 按 ID 读取字段、评论、审批、附件元数据和链接 | 无 |
-| `polarion_query_work_items` | 执行限定到项目的 Lucene 查询 | 无；需要查询权限 |
-| `polarion_list_link_roles` | 读取项目中有效的追踪关系角色 | 无 |
-| `polarion_list_work_item_actions` | 查看当前可执行及不可执行的流程动作与原因 | 无 |
-| `polarion_perform_work_item_action` | 执行当前可用的正式流程动作并回读目标状态 | 修改状态/流程 |
-| `polarion_add_work_item_comment` | 新增顶层评审评论并回读验证 | 新增评论 |
-| `polarion_set_comment_resolved` | 标记评论已解决或重新打开并独立验证 | 修改评论 |
-| `polarion_create_work_item` | 在项目或指定 LiveDoc 中创建工作项 | 创建 |
-| `polarion_update_work_item` | 选择性修改标题、描述、类型或状态 | 修改 |
-| `polarion_add_work_item_link` | 建立两个工作项之间的追踪关系并回读验证 | 修改关系 |
-| `polarion_remove_work_item_link` | 解除指定追踪关系并回读验证 | 破坏性 |
-| `polarion_delete_work_item` | 删除工作项并识别 Polarion tombstone | 破坏性 |
+| 连接与上下文 | `polarion_status`、`polarion_get_current_user` | 认证、策略和当前审计身份 |
+| 文档与需求 | `polarion_get_document`、`polarion_list_document_requirements`、`polarion_get_work_item`、`polarion_query_work_items` | LiveDoc、工作项详情和项目查询 |
+| 人员 | `polarion_list_project_users`、`polarion_list_allowed_assignees`、`polarion_manage_work_item_assignee` | 成员检索与负责人维护 |
+| 评审治理 | `polarion_add_work_item_comment`、`polarion_set_comment_resolved`、`polarion_manage_work_item_approval` | 评论和审批闭环 |
+| 证据与审计 | `polarion_manage_work_item_attachment`、`polarion_get_work_item_history`、`polarion_query_baselines` | 附件、字段历史和基线 |
+| 工作流 | `polarion_list_work_item_actions`、`polarion_perform_work_item_action`、`polarion_batch_workflow` | 单项及最多 50 项全量预检后批量流转 |
+| 追踪关系 | `polarion_list_link_roles`、`polarion_add_work_item_link`、`polarion_remove_work_item_link` | 工作项间语义追踪 |
+| Simulink | `polarion_manage_simulink_trace` + `matlab/*.m` | Polarion 超链接与模型侧外置 `.slmx` 双向入口 |
+| 生命周期 | `polarion_create_work_item`、`polarion_update_work_item`、`polarion_delete_work_item` | 创建、选择性修改与删除 |
 
 每个 MCP 工具的 description 同时写明“能做什么”和“什么用户诉求下应调用”，并区分容易混淆的相邻工具，帮助 Agent 正确自动选型。完整触发场景见[工具参考](docs/TOOLS.md)。
 
 完整验证边界见 [功能覆盖矩阵](docs/FUNCTIONAL-COVERAGE.md)。
+
+## Simulink 与测试追踪
+
+v1.0.0 已实际通过 MATLAB R2025b、Requirements Toolbox 和 Simulink Agentic Toolkit 验证：读取正式 `TMS_SenCorr.slx` 的层级与接口，在系统临时目录创建隔离模型，把模型元素链接到 Polarion URL，生成 `模型名~mdl.slmx`，再回读确认链接存在。正式 `.slx` 和正式需求均未改动。
+
+- 点击模型元素可导航到 Polarion 工作项；Polarion 侧可挂接模型/测试对象 URL。
+- 需要 Requirements Toolbox 的实现/验证覆盖率时，优先导入 Polarion ReqIF/ReqIFZ 为可更新的引用需求；URL 直链只解决导航，不替代语义化需求集。
+- 可继续把 Simulink Test 用例以 `Verify` 关系接到同一引用需求，并把报告作为附件回传。
+- 详细做法与边界见 [Polarion 与 Simulink 追踪](docs/SIMULINK-TRACEABILITY.md)。
 
 ## 工作原理
 
@@ -173,6 +176,11 @@ $env:POLARION_WRITE_DOCUMENT_LOCATIONS = "Design/SWR"   # 可选：LiveDoc 白�
 | 建立追踪关系 | `LINK:<projectId>:<sourceId>:<role>:<targetId>` |
 | 解除追踪关系 | `UNLINK:<projectId>:<sourceId>:<role>:<targetId>` |
 | 删除 | `DELETE:<projectId>:<workItemId>` |
+| 负责人 | `ASSIGNEE:<projectId>:<workItemId>:<operation>:<userId>` |
+| 审批 | `APPROVAL:<projectId>:<workItemId>:<operation>:<userId>:<status-or-none>` |
+| 附件 | `ATTACHMENT:<projectId>:<workItemId>:<operation>:<attachmentId-or-new>` |
+| Simulink 追踪 | `SIMULINK_TRACE:<projectId>:<workItemId>:<operation>:<url>` |
+| 批量流程 | `BATCH_WORKFLOW:<projectId>:<actionId>:<count>` |
 
 示例对话：
 
@@ -250,7 +258,7 @@ npm run build
 
 ```powershell
 npm test                 # 严格编译 + 单元/契约测试
-npm run smoke            # MCP 协议和 15 个工具清单
+npm run smoke            # MCP 协议和 25 个工具清单
 npm audit --omit=dev     # 生产依赖漏洞检查
 ```
 
@@ -269,11 +277,11 @@ npm run integration:secure
 ```powershell
 $env:POLARION_TEST_PROJECT_ID = "MY_PROJECT"
 $env:POLARION_TEST_SANDBOX_ACK = "ISOLATED_TEMP_ITEMS_ONLY:MY_PROJECT"
-$env:POLARION_CONFIRM_LIVE_WRITE_TEST = "CREATE_UPDATE_LINK_UNLINK_COMMENT_RESOLVE_WORKFLOW_DELETE:MY_PROJECT"
+$env:POLARION_CONFIRM_LIVE_WRITE_TEST = "FULL_ISOLATED_GOVERNANCE_TRACE_TEST:MY_PROJECT"
 npm run integration:write-self-test
 ```
 
-该测试只创建两条全新的项目级临时 `task`，修改源项、建立并解除临时项之间的关系、新增临时评论、将评论设为已解决后重新打开，并在其中一条临时项上执行一个当前可用的正式工作流动作，最后删除两条临时项。它不会把临时项加入 LiveDoc，也不会修改任何既有工作项；Polarion 仍可能保留测试操作的审计历史。
+每次运行只创建两条全新的项目级临时 `task`，验证字段修改、评论、工作项关系、附件、历史、Simulink 超链接和批量流程预检；只有项目提供安全可用的负责人、审批和流程前置条件时才完成对应现场写入，否则明确报告 partial。无论成功或失败，清理分支都会删除两条临时项并重新连接复查。测试不会把临时项加入 LiveDoc，也不会修改任何既有工作项；Polarion 仍可能保留测试审计历史。
 
 ## 已知条件与限制
 
@@ -291,6 +299,7 @@ npm run integration:write-self-test
 - [架构](docs/ARCHITECTURE.md)
 - [功能覆盖矩阵](docs/FUNCTIONAL-COVERAGE.md)
 - [工具参数参考](docs/TOOLS.md)
+- [Polarion 与 Simulink 追踪](docs/SIMULINK-TRACEABILITY.md)
 - [安全模型](docs/SECURITY-MODEL.md)
 - [变更记录](CHANGELOG.md)
 - [贡献指南](CONTRIBUTING.md)

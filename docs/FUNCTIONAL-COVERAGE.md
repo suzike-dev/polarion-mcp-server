@@ -1,6 +1,6 @@
-# Functional coverage
+# 功能覆盖矩阵
 
-This matrix distinguishes implementation coverage from behavior that depends on a particular Polarion installation, role, workflow, or work-item type.
+本矩阵区分代码/协议闭环与依赖具体 Polarion 权限、流程或工作项类型的现场行为。
 
 | MCP tool or path | Unit/contract | MCP protocol | Live server | Status |
 |---|---:|---:|---:|---|
@@ -31,12 +31,26 @@ This matrix distinguishes implementation coverage from behavior that depends on 
 | Normal write capability and optional administrator restrictions | Yes | Yes | Read-only override verified without issuing a network write | Complete |
 | Update/delete optimistic concurrency | Yes | Yes | Contract-tested with stale timestamps; no production write used | Complete |
 | Create/update field readback | Yes | Yes | Contract-tested; historical disposable-item live write remains the live evidence | Complete |
+| `polarion_get_current_user` | Yes | Yes | 真实 SOAP 账号回读成功 | Complete |
+| `polarion_list_project_users` | Yes | Yes | 真实项目返回可见用户 | Complete |
+| `polarion_list_allowed_assignees` | Yes | Yes | 真实工作项和隔离临时项完成读取；当前账号返回 0 个可分配用户 | Conditional |
+| `polarion_manage_work_item_assignee` | Yes | Yes | 正确确认在只读进程中于网络前拒绝；目标项目无允许负责人，现场写入无法完成 | Partial |
+| `polarion_manage_work_item_approval` | Yes | Yes | WSDL 请求与回读契约通过；目标项目无可用隔离审批样本 | Partial |
+| `polarion_manage_work_item_attachment` | Yes | Yes | 临时项完成创建、更新、删除及回读 | Complete |
+| `polarion_get_work_item_history` | Yes | Yes | `SPE-520` 返回 4 条真实变更记录 | Complete |
+| `polarion_query_baselines` | Yes | Yes | 真实项目返回 1 条基线 | Complete |
+| `polarion_batch_workflow` 预检 | Yes | Yes | 隔离临时项完成动作可用性预检 | Complete |
+| `polarion_batch_workflow` 执行 | Yes | Yes | 请求抵达真实业务流程，但因负责人/解决结果必填条件被拒绝；未修改既有项 | Partial |
+| `polarion_manage_simulink_trace` | Yes | Yes | 临时项完成超链接新增、回读、解除和消失确认 | Complete |
+| Simulink 外置链接 `~mdl.slmx` | MATLAB/Requirements Toolbox | Simulink Agentic Toolkit | 隔离模型生成并回读 1 条链接，外置文件存在 | Complete |
+| 正式 `TMS_SenCorr.slx` 只读打开 | N/A | Simulink Agentic Toolkit | 读取 123 个容器、116 输入/88 输出；未保存模型 | Complete |
+| Polarion ReqIF 引用需求导入 | 官方产品能力已确认 | N/A | 未取得项目 ReqIF/ReqIFZ 工件 | Conditional |
 
-## Meaning of the statuses
+## 状态定义
 
-- **Complete:** the MCP path was implemented and verified end to end without using a substitute interface.
-- **Conditional:** the MCP implementation is complete, but success depends on Polarion permissions or host capabilities.
-- **Partial:** the request contract is tested, but a potentially disruptive live operation was intentionally not performed.
+- **Complete：** 已通过契约、MCP 协议及适用的真实/隔离现场闭环。
+- **Conditional：** 实现完整，但成功依赖 Polarion 权限、项目配置、ReqIF 工件或 Host 能力。
+- **Partial：** 契约已打通，但目标项目缺少安全可用的隔离样本或业务前置条件，因此不能宣称现场写入完成。
 
 ## Required Polarion permissions
 

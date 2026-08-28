@@ -6,10 +6,12 @@ import type {
   PolarionConfig,
   PolarionApproval,
   PolarionAttachment,
+  PolarionBaseline,
   PolarionComment,
   PolarionCustomField,
   PolarionDocument,
   PolarionEnumOption,
+  PolarionHistoryChange,
   PolarionLink,
   PolarionUserSummary,
   PolarionWorkflowAction,
@@ -292,6 +294,13 @@ function normalizeAttachments(value: unknown): PolarionAttachment[] {
     }));
 }
 
+function normalizeHyperlinks(value: unknown) {
+  return arrayMembers(value, "Hyperlink")
+    .filter(isRecord)
+    .map((link) => ({ role: enumId(link.role), uri: stringValue(link.uri) }))
+    .filter((link) => Boolean(link.uri));
+}
+
 function normalizeWorkflowAction(value: unknown): PolarionWorkflowAction {
   const action = isRecord(value) ? value : {};
   return {
@@ -332,6 +341,7 @@ export function normalizeWorkItem(value: unknown): PolarionWorkItem {
     comments: normalizeComments(item.comments),
     approvals: normalizeApprovals(item.approvals),
     attachments: normalizeAttachments(item.attachments),
+    hyperlinks: normalizeHyperlinks(item.hyperlinks),
     unresolvable: booleanValue(item["@_unresolvable"] ?? item.unresolvable),
     linked_work_items: normalizeLinks(item.linkedWorkItems),
     custom_fields: normalizeCustomFields(item.customFields)
@@ -745,6 +755,143 @@ export class PolarionSoapClient {
     return asArray(unwrapSoapReturn(xml, "getAllEnumOptionsForIdReturn"))
       .map(normalizeEnumOption)
       .filter((option) => Boolean(option.id));
+  }
+
+  public async listProjectUsers(projectId: string): Promise<PolarionUserSummary[]> {
+    await this.authenticate();
+    const xml = await this.request(
+      "ProjectWebService", PROJECT_SERVICE_NAMESPACE, "getProjectUsers",
+      `<svc:projectID>${escapeXml(projectId)}</svc:projectID>`
+    );
+    return asArray(unwrapSoapReturn(xml, "getProjectUsersReturn"))
+      .map(normalizeUser).filter((user): user is PolarionUserSummary => user !== undefined);
+  }
+
+  public async getCurrentUser(): Promise<PolarionUserSummary> {
+    if (!this.config.username) {
+      throw new Error("Current user lookup requires POLARION_USERNAME; token-only sessions do not expose a SOAP current-user operation.");
+    }
+    await this.authenticate();
+    const xml = await this.request(
+      "ProjectWebService", PROJECT_SERVICE_NAMESPACE, "getUser",
+      `<svc:userID>${escapeXml(this.config.username)}</svc:userID>`
+    );
+    const user = normalizeUser(unwrapSoapReturn(xml, "getUserReturn"));
+    if (!user) throw new Error(`Polarion user '${this.config.username}' could not be read.`);
+    return { ...user, id: user.id ?? this.config.username };
+  }
+
+  public async listAllowedAssignees(projectId: string, workItemId: string): Promise<PolarionUserSummary[]> {
+    const item = await this.getWorkItem(projectId, workItemId);
+    if (!item.uri) throw new Error(`Work item '${workItemId}' did not return a URI.`);
+    const xml = await this.request(
+      "TrackerWebService", TRACKER_SERVICE_NAMESPACE, "getAllowedAssignees",
+      `<svc:workitemURI>${escapeXml(item.uri)}</svc:workitemURI>`
+    );
+    return asArray(unwrapSoapReturn(xml, "getAllowedAssigneesReturn"))
+      .map(normalizeUser).filter((user): user is PolarionUserSummary => user !== undefined);
+  }
+
+  public async manageAssignee(input: { projectId: string; workItemId: string; userId: string; operation: "add" | "remove" }) {
+    const item = await this.getWorkItem(input.projectId, input.workItemId);
+    if (!item.uri) throw new Error(`Work item '${input.workItemId}' did not return a URI.`);
+    const operation = input.operation === "add" ? "addAssignee" : "removeAssignee";
+    await this.request(
+      "TrackerWebService", TRACKER_SERVICE_NAMESPACE, operation,
+      `<svc:workitemURI>${escapeXml(item.uri)}</svc:workitemURI><svc:assigneeId>${escapeXml(input.userId)}</svc:assigneeId>`
+    );
+    const readback = await this.getWorkItem(input.projectId, input.workItemId);
+    const present = readback.assignees.some((user) => user.id === input.userId);
+    return { operation: `${input.operation}_assignee`, project_id: input.projectId, work_item_id: input.workItemId, user_id: input.userId, executed: true, verified: input.operation === "add" ? present : !present, item: readback };
+  }
+
+  public async manageApproval(input: { projectId: string; workItemId: string; userId: string; operation: "add" | "set_status" | "remove"; status?: string | undefined }) {
+    const item = await this.getWorkItem(input.projectId, input.workItemId);
+    if (!item.uri) throw new Error(`Work item '${input.workItemId}' did not return a URI.`);
+    let operation: string;
+    let body = `<svc:workitemURI>${escapeXml(item.uri)}</svc:workitemURI><svc:approveeId>${escapeXml(input.userId)}</svc:approveeId>`;
+    if (input.operation === "add") operation = "addApprovee";
+    else if (input.operation === "remove") operation = "removeApprovee";
+    else {
+      if (!input.status) throw new Error("Approval status is required for set_status.");
+      operation = "editApproval";
+      body += `<svc:status><trk:id>${escapeXml(input.status)}</trk:id></svc:status>`;
+    }
+    await this.request("TrackerWebService", TRACKER_SERVICE_NAMESPACE, operation, body);
+    const readback = await this.getWorkItem(input.projectId, input.workItemId);
+    const approval = readback.approvals.find((entry) => entry.user?.id === input.userId);
+    const verified = input.operation === "remove" ? !approval : input.operation === "add" ? Boolean(approval) : approval?.status === input.status;
+    return { operation: `${input.operation}_approval`, project_id: input.projectId, work_item_id: input.workItemId, user_id: input.userId, status: approval?.status, executed: true, verified, item: readback };
+  }
+
+  public async manageAttachment(input: { projectId: string; workItemId: string; operation: "create" | "update" | "delete"; attachmentId?: string | undefined; fileName?: string | undefined; title?: string | undefined; dataBase64?: string | undefined }) {
+    const item = await this.getWorkItem(input.projectId, input.workItemId);
+    if (!item.uri) throw new Error(`Work item '${input.workItemId}' did not return a URI.`);
+    if (input.operation !== "create" && !input.attachmentId) throw new Error("attachmentId is required for update/delete.");
+    let operation: string;
+    let body = `<svc:workitemURI>${escapeXml(item.uri)}</svc:workitemURI>`;
+    if (input.operation === "delete") {
+      operation = "deleteAttachment";
+      body += `<svc:id>${escapeXml(input.attachmentId ?? "")}</svc:id>`;
+    } else {
+      if (!input.fileName || input.title === undefined || !input.dataBase64) throw new Error("fileName, title and dataBase64 are required for create/update.");
+      operation = input.operation === "create" ? "createAttachment" : "updateAttachment";
+      if (input.operation === "update") body += `<svc:id>${escapeXml(input.attachmentId ?? "")}</svc:id>`;
+      body += `<svc:fileName>${escapeXml(input.fileName)}</svc:fileName><svc:title>${escapeXml(input.title)}</svc:title><svc:data>${escapeXml(input.dataBase64)}</svc:data>`;
+    }
+    await this.request("TrackerWebService", TRACKER_SERVICE_NAMESPACE, operation, body);
+    const readback = await this.getWorkItem(input.projectId, input.workItemId);
+    const attachment = input.attachmentId ? readback.attachments.find((entry) => entry.id === input.attachmentId) : readback.attachments.find((entry) => entry.file_name === input.fileName && entry.title === input.title);
+    const verified = input.operation === "delete" ? !attachment : Boolean(attachment);
+    return { operation: `${input.operation}_attachment`, project_id: input.projectId, work_item_id: input.workItemId, attachment_id: attachment?.id ?? input.attachmentId, executed: true, verified, attachment, item: readback };
+  }
+
+  public async getWorkItemHistory(projectId: string, workItemId: string): Promise<PolarionHistoryChange[]> {
+    const item = await this.getWorkItem(projectId, workItemId);
+    if (!item.uri) throw new Error(`Work item '${workItemId}' did not return a URI.`);
+    const xml = await this.request(
+      "TrackerWebService", TRACKER_SERVICE_NAMESPACE, "generateHistory",
+      `<svc:workitemURI>${escapeXml(item.uri)}</svc:workitemURI>`
+    );
+    return asArray(unwrapSoapReturn(xml, "generateHistoryReturn")).filter(isRecord).map((change) => ({
+      revision: stringValue(change.revision), date: stringValue(change.date), user: normalizeUser(change.user),
+      creation: booleanValue(change.creation), empty: booleanValue(change.empty), invalid: booleanValue(change.invalid),
+      diffs: arrayMembers(change.diffs, "FieldDiff").filter(isRecord).map((diff) => ({
+        field_name: stringValue(diff.fieldName), before: diff.before, after: diff.after,
+        added: diff.added, removed: diff.removed, collection: booleanValue(diff.collection)
+      }))
+    }));
+  }
+
+  public async queryBaselines(query: string, sort: string): Promise<PolarionBaseline[]> {
+    await this.authenticate();
+    const xml = await this.request(
+      "TrackerWebService", TRACKER_SERVICE_NAMESPACE, "queryBaselines",
+      `<svc:query>${escapeXml(query)}</svc:query><svc:sort>${escapeXml(sort)}</svc:sort>`
+    );
+    return asArray(unwrapSoapReturn(xml, "queryBaselinesReturn")).filter(isRecord).map((baseline) => ({
+      id: stringValue(baseline.id), name: stringValue(baseline.name), description: stringValue(baseline.description),
+      base_revision: stringValue(baseline.baseRevision), base_object_uri: stringValue(baseline.baseObjectURI),
+      project_id: isRecord(baseline.project) ? stringValue(baseline.project.id) : undefined,
+      author: normalizeUser(baseline.author), uri: stringValue(baseline["@_uri"] ?? baseline.uri),
+      unresolvable: booleanValue(baseline["@_unresolvable"] ?? baseline.unresolvable)
+    }));
+  }
+
+  public async manageHyperlink(input: { projectId: string; workItemId: string; operation: "add" | "remove"; url: string; role?: string | undefined }) {
+    const item = await this.getWorkItem(input.projectId, input.workItemId);
+    if (!item.uri) throw new Error(`Work item '${input.workItemId}' did not return a URI.`);
+    const operation = input.operation === "add" ? "addHyperlink" : "removeHyperlink";
+    let body = `<svc:workitemURI>${escapeXml(item.uri)}</svc:workitemURI><svc:url>${escapeXml(input.url)}</svc:url>`;
+    if (input.operation === "add") {
+      if (!input.role) throw new Error("Hyperlink role is required when adding a hyperlink.");
+      body += `<svc:role><trk:id>${escapeXml(input.role)}</trk:id></svc:role>`;
+    }
+    await this.request("TrackerWebService", TRACKER_SERVICE_NAMESPACE, operation, body);
+    const readback = await this.getWorkItem(input.projectId, input.workItemId);
+    const link = readback.hyperlinks.find((entry) => entry.uri === input.url);
+    const verified = input.operation === "add" ? Boolean(link && link.role === input.role) : !link;
+    return { operation: `${input.operation}_hyperlink`, project_id: input.projectId, work_item_id: input.workItemId, url: input.url, role: input.role, executed: true, verified, item: readback };
   }
 
   public async getBackLinkedWorkItems(workItemUri: string): Promise<PolarionLink[]> {
