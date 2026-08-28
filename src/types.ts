@@ -9,6 +9,9 @@ export interface PolarionConfig {
   password?: string | undefined;
   accessToken?: string | undefined;
   timeoutMs: number;
+  writeEnabled?: boolean | undefined;
+  writeProjectIds?: string[] | undefined;
+  writeDocumentLocations?: string[] | undefined;
 }
 
 export interface ConnectionStatus {
@@ -19,6 +22,9 @@ export interface ConnectionStatus {
   authentication_mode: "password" | "access_token";
   credentials_configured: boolean;
   authenticated: boolean;
+  writes_enabled: boolean;
+  write_project_allowlist: string[];
+  write_document_allowlist: string[];
   message: string;
 }
 
@@ -85,5 +91,6 @@ export interface WorkItemMutationResult {
   document_location?: string | undefined;
   executed: boolean;
   verified: boolean;
+  verification_errors?: string[] | undefined;
   item?: PolarionWorkItem | undefined;
 }

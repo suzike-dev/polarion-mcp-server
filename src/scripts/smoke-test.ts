@@ -14,6 +14,14 @@ const transport = new StdioClientTransport({
 });
 const client = new Client({ name: "polarion-mcp-smoke-test", version: "0.1.0" });
 
+function schemaProperties(tool: unknown): Record<string, unknown> {
+  if (!tool || typeof tool !== "object") return {};
+  const schema = (tool as { inputSchema?: unknown }).inputSchema;
+  if (!schema || typeof schema !== "object") return {};
+  const properties = (schema as { properties?: unknown }).properties;
+  return properties && typeof properties === "object" ? properties as Record<string, unknown> : {};
+}
+
 try {
   await client.connect(transport);
   const tools = await client.listTools();
@@ -42,7 +50,29 @@ try {
       throw new Error("polarion_delete_work_item must be marked destructive.");
     }
   }
-  process.stdout.write(`${JSON.stringify({ tools: names, annotations_verified: true }, null, 2)}\n`);
+  const queryTool = tools.tools.find((tool) => tool.name === "polarion_query_work_items");
+  const updateTool = tools.tools.find((tool) => tool.name === "polarion_update_work_item");
+  if (!Object.hasOwn(schemaProperties(queryTool), "offset")) {
+    throw new Error("polarion_query_work_items must expose offset pagination.");
+  }
+  if (!Object.hasOwn(schemaProperties(updateTool), "expected_updated")) {
+    throw new Error("polarion_update_work_item must expose expected_updated concurrency control.");
+  }
+  const blockedWrite = await client.callTool({
+    name: "polarion_create_work_item",
+    arguments: {
+      project_id: "SANDBOX",
+      title: "must not be created",
+      type: "task",
+      confirmation: "CREATE:SANDBOX",
+      response_format: "json"
+    }
+  });
+  const blockedText = blockedWrite.content.find((block) => block.type === "text");
+  if (!blockedWrite.isError || blockedText?.type !== "text" || !/writes are disabled/.test(blockedText.text)) {
+    throw new Error("Write-disabled mode did not reject a create before network access.");
+  }
+  process.stdout.write(`${JSON.stringify({ tools: names, annotations_verified: true, schemas_verified: true, writes_disabled_verified: true }, null, 2)}\n`);
 } finally {
   await client.close();
 }

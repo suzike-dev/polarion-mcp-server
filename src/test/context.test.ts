@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  requireWriteAccess,
   parsePolarionUrl,
   requireWriteConfirmation,
   resolveDocumentLocation,
@@ -53,4 +54,24 @@ test("non-default document context requires a location", () => {
   const context = resolvePolarionContext(config, { projectId: "PROJECT_B" });
   assert.throws(() => resolveDocumentLocation(config, context), /required/);
   assert.equal(resolveDocumentLocation(config, context, "Design/B"), "Design/B");
+});
+
+test("writes are disabled by default and constrained by project and document allowlists", () => {
+  assert.throws(() => requireWriteAccess(config, "DEFAULT_PROJECT"), /disabled/);
+
+  const guardedConfig: PolarionConfig = {
+    ...config,
+    writeEnabled: true,
+    writeProjectIds: ["SANDBOX"],
+    writeDocumentLocations: ["Scratch/Disposable"]
+  };
+  assert.doesNotThrow(() => requireWriteAccess(guardedConfig, "SANDBOX"));
+  assert.doesNotThrow(() =>
+    requireWriteAccess(guardedConfig, "SANDBOX", "Scratch/Disposable")
+  );
+  assert.throws(() => requireWriteAccess(guardedConfig, "DEFAULT_PROJECT"), /allowlist/);
+  assert.throws(
+    () => requireWriteAccess(guardedConfig, "SANDBOX", "Design/Formal SWR"),
+    /document allowlist/
+  );
 });

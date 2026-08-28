@@ -101,3 +101,39 @@ test("client carries the Polarion SOAP session into read calls", async () => {
   assert.match(requests[1]?.body ?? "", /<svc:projectId>PROJECT<\/svc:projectId>/);
   assert.match(requests[1]?.headers.get("cookie") ?? "", /JSESSIONID=test-session/);
 });
+
+test("queryWorkItemsPage returns the server count and the requested result window", async () => {
+  const requests: string[] = [];
+  const responses = [
+    new Response(
+      '<Envelope><Header><sessionID xmlns="http://ws.polarion.com/session">12345</sessionID></Header><Body><logInResponse/></Body></Envelope>',
+      { status: 200 }
+    ),
+    new Response('<Envelope><Body><getWorkItemsCountResponse><getWorkItemsCountReturn>5</getWorkItemsCountReturn></getWorkItemsCountResponse></Body></Envelope>', { status: 200 }),
+    new Response('<Envelope><Body><queryWorkItemsLimitedResponse><queryWorkItemsLimitedReturn><id>WI-1</id></queryWorkItemsLimitedReturn><queryWorkItemsLimitedReturn><id>WI-2</id></queryWorkItemsLimitedReturn><queryWorkItemsLimitedReturn><id>WI-3</id></queryWorkItemsLimitedReturn><queryWorkItemsLimitedReturn><id>WI-4</id></queryWorkItemsLimitedReturn></queryWorkItemsLimitedResponse></Body></Envelope>', { status: 200 })
+  ];
+  const fakeFetch: typeof fetch = async (_input, init) => {
+    requests.push(String(init?.body ?? ""));
+    const next = responses.shift();
+    if (!next) throw new Error("No fake response available.");
+    return next;
+  };
+  const client = new PolarionSoapClient(
+    {
+      baseUrl: "https://polarion.example/polarion",
+      projectId: "PROJECT",
+      defaultDocumentLocation: "Design/SWR",
+      authMode: "password",
+      username: "reader",
+      password: "secret",
+      timeoutMs: 5000
+    },
+    fakeFetch
+  );
+
+  const page = await client.queryWorkItemsPage("PROJECT", "type:requirement", "id", ["id"], 2, 2);
+  assert.equal(page.total, 5);
+  assert.deepEqual(page.items.map((item) => item.id), ["WI-3", "WI-4"]);
+  assert.match(requests[1] ?? "", /<svc:getWorkItemsCount>/);
+  assert.match(requests[2] ?? "", /<svc:resultsLimit>4<\/svc:resultsLimit>/);
+});

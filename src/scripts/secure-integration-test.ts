@@ -52,32 +52,28 @@ try {
   if (status.authenticated !== true) {
     throw new Error(`Polarion authentication failed: ${String(status.message ?? "unknown")}`);
   }
+  if (status.writes_enabled !== false) {
+    throw new Error("Read-only integration test requires POLARION_WRITES_ENABLED=false.");
+  }
 
   let guardedWritesRejected: boolean | undefined;
   if (projectId) {
     const create = await client.callTool({
       name: "polarion_create_work_item",
-      arguments: { project_id: projectId, title: "must not be sent", type: "task", confirmation: "INVALID" }
-    });
-    const update = await client.callTool({
-      name: "polarion_update_work_item",
       arguments: {
         project_id: projectId,
-        work_item_id: workItemId ?? "INVALID-1",
         title: "must not be sent",
-        confirmation: "INVALID"
+        type: "task",
+        confirmation: `CREATE:${projectId}`
       }
     });
-    const remove = await client.callTool({
-      name: "polarion_delete_work_item",
-      arguments: {
-        project_id: projectId,
-        work_item_id: workItemId ?? "INVALID-1",
-        confirmation: "INVALID"
-      }
-    });
-    guardedWritesRejected = Boolean(create.isError && update.isError && remove.isError);
-    if (!guardedWritesRejected) throw new Error("A guarded write tool accepted an invalid confirmation.");
+    const text = create.content.find((block) => block.type === "text");
+    guardedWritesRejected = Boolean(
+      create.isError && text?.type === "text" && /writes are disabled/.test(text.text)
+    );
+    if (!guardedWritesRejected) {
+      throw new Error("Read-only mode did not reject a correctly confirmed write before network access.");
+    }
   }
 
   let documentSummary: UnknownRecord | undefined;
@@ -115,9 +111,23 @@ try {
         arguments: { project_id: projectId, work_item_id: workItemId, response_format: "json" }
       })
     );
+    const query = structured(
+      await client.callTool({
+        name: "polarion_query_work_items",
+        arguments: {
+          project_id: projectId,
+          query: `id:${workItemId}`,
+          offset: 0,
+          limit: 1,
+          response_format: "json"
+        }
+      })
+    );
     workItemSummary = {
       id_matches: item.id === workItemId,
-      title_present: typeof item.title === "string"
+      title_present: typeof item.title === "string",
+      query_total: query.total,
+      query_count: query.count
     };
   }
 
@@ -125,7 +135,8 @@ try {
     `${JSON.stringify(
       {
         authenticated: true,
-        guarded_writes_rejected_without_confirmation: guardedWritesRejected,
+        writes_enabled: false,
+        correctly_confirmed_write_rejected_by_read_only_mode: guardedWritesRejected,
         document: documentSummary,
         work_item: workItemSummary
       },

@@ -90,7 +90,8 @@ $arguments = @(
     'mcp', 'add', $McpName,
     '--env', "POLARION_BASE_URL=$BaseUrl",
     '--env', "POLARION_AUTH_MODE=$AuthMode",
-    '--env', "POLARION_NODE_PATH=$($node.Source)"
+    '--env', "POLARION_NODE_PATH=$($node.Source)",
+    '--env', 'POLARION_WRITES_ENABLED=false'
 )
 if ($DefaultProject) {
     $arguments += @('--env', "POLARION_PROJECT_ID=$DefaultProject")

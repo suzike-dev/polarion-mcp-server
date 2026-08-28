@@ -97,6 +97,12 @@ function booleanValue(value: unknown): boolean | undefined {
   return undefined;
 }
 
+function integerValue(value: unknown): number | undefined {
+  const result = primitive(value);
+  const parsed = typeof result === "number" ? result : Number(result);
+  return Number.isInteger(parsed) ? parsed : undefined;
+}
+
 function findFirstByKey(value: unknown, key: string): unknown {
   if (Array.isArray(value)) {
     for (const item of value) {
@@ -396,6 +402,9 @@ export class PolarionSoapClient {
         authentication_mode: this.config.authMode,
         credentials_configured: configured,
         authenticated,
+        writes_enabled: this.config.writeEnabled === true,
+        write_project_allowlist: this.config.writeProjectIds ?? [],
+        write_document_allowlist: this.config.writeDocumentLocations ?? [],
         message
       };
     } catch (error: unknown) {
@@ -407,6 +416,9 @@ export class PolarionSoapClient {
         authentication_mode: this.config.authMode,
         credentials_configured: credentialsConfigured(this.config),
         authenticated: false,
+        writes_enabled: this.config.writeEnabled === true,
+        write_project_allowlist: this.config.writeProjectIds ?? [],
+        write_document_allowlist: this.config.writeDocumentLocations ?? [],
         message: sanitizeError(error instanceof Error ? error.message : String(error), this.config)
       };
     } finally {
@@ -445,9 +457,30 @@ export class PolarionSoapClient {
     fields: string[],
     resultsLimit: number
   ): Promise<PolarionWorkItem[]> {
+    return (await this.queryWorkItemsPage(projectId, query, sort, fields, 0, resultsLimit)).items;
+  }
+
+  public async queryWorkItemsPage(
+    projectId: string,
+    query: string,
+    sort: string,
+    fields: string[],
+    offset: number,
+    limit: number
+  ): Promise<{ total: number; items: PolarionWorkItem[] }> {
     await this.authenticate();
     const scopedQuery = `project.id:${projectId} AND (${query})`;
+    const countXml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "getWorkItemsCount",
+      `<svc:query>${escapeXml(scopedQuery)}</svc:query>`
+    );
+    const total = integerValue(unwrapSoapReturn(countXml, "getWorkItemsCountReturn"));
+    if (total === undefined) throw new Error("Polarion did not return a valid work-item count.");
+    if (offset >= total) return { total, items: [] };
     const fieldXml = fields.map((field) => `<svc:fields>${escapeXml(field)}</svc:fields>`).join("");
+    const resultsLimit = offset + limit;
     const xml = await this.request(
       "TrackerWebService",
       TRACKER_SERVICE_NAMESPACE,
@@ -456,7 +489,8 @@ export class PolarionSoapClient {
         `<svc:sort>${escapeXml(sort)}</svc:sort>${fieldXml}` +
         `<svc:resultsLimit>${resultsLimit}</svc:resultsLimit>`
     );
-    return asArray(unwrapSoapReturn(xml, "queryWorkItemsLimitedReturn")).map(normalizeWorkItem);
+    const prefix = asArray(unwrapSoapReturn(xml, "queryWorkItemsLimitedReturn")).map(normalizeWorkItem);
+    return { total, items: prefix.slice(offset, offset + limit) };
   }
 
   public async getDocumentWorkItems(
@@ -554,10 +588,20 @@ export class PolarionSoapClient {
     const uri = stringValue(unwrapSoapReturn(xml, returnTag));
     if (!uri) throw new Error("Polarion created the work item but did not return its URI.");
     let item: PolarionWorkItem | undefined;
+    const verificationErrors: string[] = [];
     try {
       item = await this.getWorkItemByUri(uri);
     } catch {
       item = undefined;
+      verificationErrors.push("created work item could not be read back");
+    }
+    if (item) {
+      if (!item.id) verificationErrors.push("created work item readback has no ID");
+      for (const field of ["title", "description", "type"] as const) {
+        if (input[field] !== undefined && item[field] !== input[field]) {
+          verificationErrors.push(`${field} readback mismatch`);
+        }
+      }
     }
     return {
       operation: "create",
@@ -566,7 +610,8 @@ export class PolarionSoapClient {
       work_item_uri: uri,
       document_location: input.documentLocation,
       executed: true,
-      verified: Boolean(item?.id),
+      verified: verificationErrors.length === 0,
+      verification_errors: verificationErrors.length > 0 ? verificationErrors : undefined,
       item
     };
   }
@@ -594,9 +639,15 @@ export class PolarionSoapClient {
     description?: string | undefined;
     type?: string | undefined;
     status?: string | undefined;
+    expectedUpdated?: string | undefined;
   }): Promise<WorkItemMutationResult> {
     const current = await this.getWorkItem(input.projectId, input.workItemId);
     if (!current.uri) throw new Error(`Work item '${input.workItemId}' did not return a URI.`);
+    if (input.expectedUpdated !== undefined && current.updated !== input.expectedUpdated) {
+      throw new Error(
+        `Work item '${input.workItemId}' changed since it was read (expected updated=${input.expectedUpdated}, actual=${current.updated ?? "unknown"}).`
+      );
+    }
     const body = this.workItemContentXml({
       uri: current.uri,
       title: input.title,
@@ -606,23 +657,36 @@ export class PolarionSoapClient {
     });
     await this.request("TrackerWebService", TRACKER_SERVICE_NAMESPACE, "updateWorkItem", body);
     const item = await this.getWorkItem(input.projectId, input.workItemId);
+    const verificationErrors: string[] = [];
+    for (const field of ["title", "description", "type", "status"] as const) {
+      if (input[field] !== undefined && item[field] !== input[field]) {
+        verificationErrors.push(`${field} readback mismatch`);
+      }
+    }
     return {
       operation: "update",
       project_id: input.projectId,
       work_item_id: input.workItemId,
       work_item_uri: current.uri,
       executed: true,
-      verified: true,
+      verified: verificationErrors.length === 0,
+      verification_errors: verificationErrors.length > 0 ? verificationErrors : undefined,
       item
     };
   }
 
   public async deleteWorkItem(
     projectId: string,
-    workItemId: string
+    workItemId: string,
+    expectedUpdated?: string
   ): Promise<WorkItemMutationResult> {
     const current = await this.getWorkItem(projectId, workItemId);
     if (!current.uri) throw new Error(`Work item '${workItemId}' did not return a URI.`);
+    if (expectedUpdated !== undefined && current.updated !== expectedUpdated) {
+      throw new Error(
+        `Work item '${workItemId}' changed since it was read (expected updated=${expectedUpdated}, actual=${current.updated ?? "unknown"}).`
+      );
+    }
     await this.request(
       "TrackerWebService",
       TRACKER_SERVICE_NAMESPACE,

@@ -1,6 +1,6 @@
 # Tool reference
 
-All schemas reject unknown fields. Read tools can use the configured default project; write tools require explicit `project_id` or `polarion_url`.
+All schemas reject unknown fields. Read tools can use the configured default project; write tools require explicit `project_id` or `polarion_url`, `POLARION_WRITES_ENABLED=true`, and a matching write allowlist.
 
 ## Shared context fields
 
@@ -36,9 +36,9 @@ Returns the normalized title, type, status, rich-text description, document posi
 
 ## `polarion_query_work_items`
 
-Required field: `query`. Optional fields: `sort` and `limit` (1–100).
+Required field: `query`. Optional fields: `sort`, `offset` (0–900), and `limit` (1–100).
 
-The server automatically adds a validated project clause. Polarion may deny this endpoint even when direct reads are allowed.
+The server automatically adds a validated project clause, obtains the real total with `getWorkItemsCount`, and returns the requested window. Polarion may deny this endpoint even when direct reads are allowed.
 
 ## `polarion_create_work_item`
 
@@ -48,13 +48,13 @@ Confirmation must be `CREATE:<projectId>`. If a wiki URL or document location is
 
 ## `polarion_update_work_item`
 
-Required fields: explicit project context, `work_item_id`, and `confirmation`. At least one of `title`, `description`, `type`, or `status` is required.
+Required fields: explicit project context, `work_item_id`, and `confirmation`. At least one of `title`, `description`, `type`, or `status` is required. `expected_updated` is optional but recommended; a mismatch rejects the operation before a write request.
 
 Confirmation must be `UPDATE:<projectId>:<workItemId>`. Only supplied fields are serialized.
 
 ## `polarion_delete_work_item`
 
-Required fields: explicit project context, `work_item_id`, and `confirmation`.
+Required fields: explicit project context, `work_item_id`, and `confirmation`. `expected_updated` is optional but recommended.
 
 Confirmation must be `DELETE:<projectId>:<workItemId>`. A returned tombstone with `unresolvable=true` is a verified deletion.
 
@@ -66,3 +66,6 @@ Confirmation must be `DELETE:<projectId>:<workItemId>`. A returned tombstone wit
 - Authorization: Polarion denies the endpoint, project, object, type, status, or workflow transition.
 - Contract: server-specific SOAP fields or operations differ from the published WSDL.
 - Confirmation: missing or mismatched write confirmation; rejected before network write.
+- Write policy: writes disabled, project absent from the allowlist, or LiveDoc location absent from the document allowlist.
+- Concurrency: `expected_updated` no longer matches the current object.
+- Verification: a write executed but one or more requested fields did not match the readback.

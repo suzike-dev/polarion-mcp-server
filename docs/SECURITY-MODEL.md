@@ -17,6 +17,10 @@ Write tools require exact confirmation strings:
 
 The server rejects missing or mismatched confirmations before issuing a write request. Writes never silently fall back to the configured default project.
 
+Writes are also disabled unless `POLARION_WRITES_ENABLED=true`. Enabled writes must target a project in `POLARION_WRITE_PROJECT_IDS`; creation inside a LiveDoc additionally requires the exact location in `POLARION_WRITE_DOCUMENT_LOCATIONS`. The default installer explicitly configures read-only mode.
+
+Updates and deletes accept `expected_updated`. If the current Polarion timestamp differs, the operation is rejected before sending a mutation. Create and update operations compare requested fields with an independent readback and report field-level mismatches.
+
 ## Credential storage
 
 The Windows setup script stores a DPAPI-encrypted secret outside the repository. The file ACL disables inheritance and grants access only to the current Windows user. The repository, git configuration, MCP configuration, and logs must never contain the plaintext secret.

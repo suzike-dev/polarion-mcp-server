@@ -1,14 +1,17 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { createRequire } from "node:module";
 import * as z from "zod/v4";
 import { loadConfig } from "./config.js";
 import {
   requireWriteConfirmation,
+  requireWriteAccess,
   resolveDocumentLocation,
   resolvePolarionContext
 } from "./context.js";
 import {
   documentMarkdown,
+  operationErrorText,
   statusMarkdown,
   textResult,
   workItemMarkdown,
@@ -19,6 +22,10 @@ import type { PaginatedWorkItems, ResponseFormat } from "./types.js";
 
 const config = loadConfig();
 const client = new PolarionSoapClient(config);
+const require = createRequire(import.meta.url);
+const packageMetadata = require("../package.json") as { version?: unknown };
+const serverVersion =
+  typeof packageMetadata.version === "string" ? packageMetadata.version : "unknown";
 
 const responseFormatSchema = z
   .enum(["markdown", "json"])
@@ -77,16 +84,15 @@ const defaultFields = [
   "updated"
 ];
 
-function errorResult(error: unknown): { content: [{ type: "text"; text: string }]; isError: true } {
-  const message = error instanceof Error ? error.message : String(error);
+function errorResult(operation: string, error: unknown): { content: [{ type: "text"; text: string }]; isError: true } {
   return {
-    content: [{ type: "text", text: `Polarion read failed: ${message}` }],
+    content: [{ type: "text", text: operationErrorText(operation, error) }],
     isError: true
   };
 }
 
 export function createServer(): McpServer {
-  const server = new McpServer({ name: "polarion-mcp-server", version: "0.2.0" });
+  const server = new McpServer({ name: "polarion-mcp-server", version: serverVersion });
 
   server.registerTool(
     "polarion_status",
@@ -110,7 +116,7 @@ export function createServer(): McpServer {
           structuredContent: status
         };
       } catch (error: unknown) {
-        return errorResult(error);
+        return errorResult("connection check", error);
       }
     }
   );
@@ -120,7 +126,7 @@ export function createServer(): McpServer {
     {
       title: "Get Polarion document metadata",
       description:
-        "Read metadata for one LiveDoc/Module in the configured project. The project is fixed by POLARION_PROJECT_ID and cannot be overridden by tool input.",
+        "Read metadata for one LiveDoc/Module. Uses the configured default project unless project_id or a same-origin polarion_url is supplied.",
       inputSchema: z
         .object({
           location: z
@@ -154,7 +160,7 @@ export function createServer(): McpServer {
           structuredContent: document
         };
       } catch (error: unknown) {
-        return errorResult(error);
+        return errorResult("document read", error);
       }
     }
   );
@@ -195,7 +201,7 @@ export function createServer(): McpServer {
           structuredContent: item
         };
       } catch (error: unknown) {
-        return errorResult(error);
+        return errorResult("work-item read", error);
       }
     }
   );
@@ -211,6 +217,7 @@ export function createServer(): McpServer {
           query: z.string().min(1).max(1000).describe("Polarion Lucene query without a project clause."),
           sort: z.string().min(1).max(100).default("id").describe("Polarion sort field."),
           limit: z.number().int().min(1).max(100).default(20),
+          offset: z.number().int().min(0).max(900).default(0),
           project_id: projectIdSchema,
           polarion_url: polarionUrlSchema,
           response_format: responseFormatSchema
@@ -218,27 +225,30 @@ export function createServer(): McpServer {
         .strict(),
       annotations: readOnlyAnnotations
     },
-    async ({ query, sort, limit, project_id, polarion_url, response_format }) => {
+    async ({ query, sort, limit, offset, project_id, polarion_url, response_format }) => {
       try {
         const context = resolvePolarionContext(config, {
           projectId: project_id,
           polarionUrl: polarion_url
         });
-        const items = await client.queryWorkItems(
+        const page = await client.queryWorkItemsPage(
           context.projectId,
           query,
           sort,
           defaultFields,
+          offset,
           limit
         );
+        const hasMore = offset + page.items.length < page.total;
         const data: PaginatedWorkItems = {
           project_id: context.projectId,
           query,
-          total: items.length,
-          count: items.length,
-          offset: 0,
-          has_more: false,
-          items
+          total: page.total,
+          count: page.items.length,
+          offset,
+          has_more: hasMore,
+          next_offset: hasMore ? offset + page.items.length : undefined,
+          items: page.items
         };
         return {
           content: [
@@ -250,7 +260,7 @@ export function createServer(): McpServer {
           structuredContent: data
         };
       } catch (error: unknown) {
-        return errorResult(error);
+        return errorResult("work-item query", error);
       }
     }
   );
@@ -308,7 +318,7 @@ export function createServer(): McpServer {
           structuredContent: data
         };
       } catch (error: unknown) {
-        return errorResult(error);
+        return errorResult("document work-item listing", error);
       }
     }
   );
@@ -355,6 +365,7 @@ export function createServer(): McpServer {
         });
         requireWriteConfirmation(confirmation, `CREATE:${context.projectId}`);
         const location = document_location ?? context.documentLocation;
+        requireWriteAccess(config, context.projectId, location);
         const result = await client.createWorkItem({
           projectId: context.projectId,
           title,
@@ -362,7 +373,9 @@ export function createServer(): McpServer {
           type,
           documentLocation: location
         });
-        const markdown = `Created Polarion work item ${result.work_item_id ?? result.work_item_uri ?? "unknown"} in project ${context.projectId}.`;
+        const markdown = result.verified
+          ? `Created and verified Polarion work item ${result.work_item_id ?? result.work_item_uri ?? "unknown"} in project ${context.projectId}.`
+          : `Created Polarion work item ${result.work_item_id ?? result.work_item_uri ?? "unknown"} in project ${context.projectId}, but readback verification failed: ${(result.verification_errors ?? ["unknown mismatch"]).join(", ")}.`;
         return {
           content: [
             { type: "text", text: textResult(result, markdown, response_format as ResponseFormat) }
@@ -370,7 +383,7 @@ export function createServer(): McpServer {
           structuredContent: result
         };
       } catch (error: unknown) {
-        return errorResult(error);
+        return errorResult("work-item creation", error);
       }
     }
   );
@@ -390,6 +403,7 @@ export function createServer(): McpServer {
           description: z.string().max(50_000).optional(),
           type: z.string().min(1).max(100).optional(),
           status: z.string().min(1).max(100).optional(),
+          expected_updated: z.string().min(1).max(100).optional(),
           confirmation: z.string().min(1).max(300),
           response_format: responseFormatSchema
         })
@@ -404,6 +418,7 @@ export function createServer(): McpServer {
       description,
       type,
       status,
+      expected_updated,
       confirmation,
       response_format
     }) => {
@@ -420,15 +435,19 @@ export function createServer(): McpServer {
           confirmation,
           `UPDATE:${context.projectId}:${work_item_id}`
         );
+        requireWriteAccess(config, context.projectId);
         const result = await client.updateWorkItem({
           projectId: context.projectId,
           workItemId: work_item_id,
           title,
           description,
           type,
-          status
+          status,
+          expectedUpdated: expected_updated
         });
-        const markdown = `Updated Polarion work item ${work_item_id} in project ${context.projectId}.`;
+        const markdown = result.verified
+          ? `Updated and verified Polarion work item ${work_item_id} in project ${context.projectId}.`
+          : `Updated Polarion work item ${work_item_id} in project ${context.projectId}, but readback verification failed: ${(result.verification_errors ?? ["unknown mismatch"]).join(", ")}.`;
         return {
           content: [
             { type: "text", text: textResult(result, markdown, response_format as ResponseFormat) }
@@ -436,7 +455,7 @@ export function createServer(): McpServer {
           structuredContent: result
         };
       } catch (error: unknown) {
-        return errorResult(error);
+        return errorResult("work-item update", error);
       }
     }
   );
@@ -452,13 +471,14 @@ export function createServer(): McpServer {
           project_id: projectIdSchema,
           polarion_url: polarionUrlSchema,
           work_item_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/),
+          expected_updated: z.string().min(1).max(100).optional(),
           confirmation: z.string().min(1).max(300),
           response_format: responseFormatSchema
         })
         .strict(),
       annotations: deleteAnnotations
     },
-    async ({ project_id, polarion_url, work_item_id, confirmation, response_format }) => {
+    async ({ project_id, polarion_url, work_item_id, expected_updated, confirmation, response_format }) => {
       try {
         const context = resolvePolarionContext(config, {
           projectId: project_id,
@@ -469,7 +489,12 @@ export function createServer(): McpServer {
           confirmation,
           `DELETE:${context.projectId}:${work_item_id}`
         );
-        const result = await client.deleteWorkItem(context.projectId, work_item_id);
+        requireWriteAccess(config, context.projectId);
+        const result = await client.deleteWorkItem(
+          context.projectId,
+          work_item_id,
+          expected_updated
+        );
         const markdown = `Deleted Polarion work item ${work_item_id} from project ${context.projectId}.`;
         return {
           content: [
@@ -478,7 +503,7 @@ export function createServer(): McpServer {
           structuredContent: result
         };
       } catch (error: unknown) {
-        return errorResult(error);
+        return errorResult("work-item deletion", error);
       }
     }
   );

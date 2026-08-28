@@ -1,7 +1,7 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.2.2-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.3-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
@@ -143,6 +143,18 @@ Host 从当前激活标签页 URL 中取得 `#/project/{projectId}/...`，再把
 
 ![Write safety gate](docs/images/write-safety.svg)
 
+从 v0.2.3 开始，写操作默认关闭。即使调用方提供了正确确认值，未显式启用并加入白名单的写请求也会在网络访问之前被拒绝：
+
+```powershell
+$env:POLARION_WRITES_ENABLED = "true"
+$env:POLARION_WRITE_PROJECT_IDS = "DISPOSABLE_SANDBOX"
+$env:POLARION_WRITE_DOCUMENT_LOCATIONS = "Scratch/Disposable Document" # 仅当需要写LiveDoc
+```
+
+“默认关闭”是安全初始状态，不代表 MCP 不能编辑正式需求。正常编辑时，可以为本次受控任务显式启用写入，并只把目标项目（以及需要写入的 LiveDoc 位置）加入白名单；任务结束后可恢复只读配置。项目级更新和删除受项目白名单约束，创建到 LiveDoc 还必须命中文档位置白名单。
+
+升级与真实写入自测必须使用隔离、可丢弃的 Sandbox，不得借测试修改现有正式项目。生产编辑则应同时满足：用户明确授权、目标白名单、精确确认、可用时提供 `expected_updated` 并发保护，以及写后字段回读验证。
+
 写工具不允许静默使用默认项目。必须显式传入 `project_id` 或 `polarion_url`，并提供精确确认值：
 
 | 操作 | 确认值 |
@@ -174,6 +186,7 @@ Windows 推荐使用安全 launcher：
 $env:POLARION_BASE_URL = "https://polarion.example.com/polarion"
 $env:POLARION_PROJECT_ID = "MY_PROJECT"          # 可选
 $env:POLARION_NODE_PATH = (Get-Command node).Source
+$env:POLARION_WRITES_ENABLED = "false"
 .\scripts\start-secure.ps1
 ```
 
@@ -233,6 +246,8 @@ npm run integration:secure
 
 ```powershell
 $env:POLARION_TEST_PROJECT_ID = "SANDBOX_PROJECT"
+$env:POLARION_WRITES_ENABLED = "true"
+$env:POLARION_WRITE_PROJECT_IDS = "SANDBOX_PROJECT"
 $env:POLARION_CONFIRM_LIVE_WRITE_TEST = "CREATE_UPDATE_DELETE:SANDBOX_PROJECT"
 npm run integration:write-self-test
 ```
@@ -242,6 +257,7 @@ npm run integration:write-self-test
 ## 已知条件与限制
 
 - `polarion_query_work_items` 需要对应 SOAP 查询权限；有些账号能直接读取已知 ID，但不能执行全局 Lucene 查询。
+- `polarion_query_work_items` 支持 `offset`/`limit`，并通过独立计数请求返回真实总数；当前通用SOAP接口没有原生offset，因此一次最多读取前1000条结果中的一个窗口。
 - 工作项类型、状态和工作流因 Polarion 项目而异，创建工具不提供通用默认类型。
 - 创建到 LiveDoc 的 SOAP 请求具有契约测试，但发布前没有在正式文档中执行破坏性验证。
 - 当前浏览器自动关联由 MCP Host 编排，不是 MCP 直接读取浏览器。

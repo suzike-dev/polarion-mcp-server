@@ -11,7 +11,23 @@ export const CHARACTER_LIMIT = 25_000;
 export function textResult(data: unknown, markdown: string, format: ResponseFormat): string {
   const text = format === "json" ? JSON.stringify(data, null, 2) : markdown;
   if (text.length <= CHARACTER_LIMIT) return text;
+  if (format === "json") {
+    return JSON.stringify(
+      {
+        truncated: true,
+        character_limit: CHARACTER_LIMIT,
+        message: "The JSON text representation exceeded the limit. Use structuredContent or narrower pagination."
+      },
+      null,
+      2
+    );
+  }
   return `${text.slice(0, CHARACTER_LIMIT)}\n\n[Response truncated at ${CHARACTER_LIMIT} characters. Narrow the query or use pagination.]`;
+}
+
+export function operationErrorText(operation: string, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return `Polarion ${operation} failed: ${message}`;
 }
 
 export function statusMarkdown(status: ConnectionStatus): string {
@@ -25,6 +41,9 @@ export function statusMarkdown(status: ConnectionStatus): string {
     `- Authentication mode: ${status.authentication_mode}`,
     `- Credentials configured: ${status.credentials_configured}`,
     `- Authenticated: ${status.authenticated}`,
+    `- Writes enabled: ${status.writes_enabled}`,
+    `- Write project allowlist: ${status.write_project_allowlist.join(", ") || "none"}`,
+    `- Write document allowlist: ${status.write_document_allowlist.join(", ") || "none"}`,
     `- Detail: ${status.message}`
   ].join("\n");
 }

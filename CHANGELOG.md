@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.3] - 2026-08-28
+
+### Added
+
+- Add real query totals and bounded `offset`/`limit` result windows.
+- Add default-deny write mode with explicit project and LiveDoc location allowlists.
+- Add optional `expected_updated` optimistic-concurrency guards for updates and deletes.
+- Add field-level readback verification details for creates and updates.
+
+### Fixed
+
+- Keep oversized JSON text responses valid instead of truncating them into malformed JSON.
+- Report operation-specific errors and derive the MCP server version from `package.json`.
+- Correct document-tool wording and expose current write-policy state in connection status.
+
+### Security
+
+- Configure fresh installations as read-only and reject disabled or non-allowlisted writes before network mutation requests.
+
 ## [0.2.2] - 2026-08-26
 
 ### Fixed
@@ -38,6 +57,7 @@ All notable changes to this project are documented in this file. The format foll
 
 - Initial read-only SOAP proof of concept.
 
+[0.2.3]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.3
 [0.2.2]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.2
 [0.2.1]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.1
 [0.2.0]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.0

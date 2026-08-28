@@ -8,7 +8,7 @@ This matrix distinguishes implementation coverage from behavior that depends on 
 | `polarion_get_document` | Yes | Yes | LiveDoc metadata verified | Complete |
 | `polarion_list_document_requirements` | Yes | Yes | Document work-item list verified | Complete |
 | `polarion_get_work_item` | Yes | Yes | Work-item readback verified | Complete |
-| `polarion_query_work_items` | Yes | Yes | Permission-dependent; one server returned `Not authorized` | Conditional |
+| `polarion_query_work_items` | Yes | Yes | Live query, real count, and offset window verified | Complete |
 | `polarion_create_work_item` (project-level) | Yes | Yes | Reversible live test verified | Complete |
 | `polarion_update_work_item` | Yes | Yes | Title update and readback verified | Complete |
 | `polarion_delete_work_item` | Yes | Yes | Deleted tombstone verified with `unresolvable=true` | Complete |
@@ -18,6 +18,9 @@ This matrix distinguishes implementation coverage from behavior that depends on 
 | Automatic active-browser association | Host orchestration | N/A | Requires a browser-capable MCP host | Conditional |
 | Password authentication | Yes | Yes | Verified on a live server | Complete |
 | PAT authentication | Yes | Yes | Server must enable `AccessToken` SOAP login | Conditional |
+| Default-deny writes and allowlists | Yes | Yes | Verified without issuing a network write | Complete |
+| Update/delete optimistic concurrency | Yes | Yes | Contract-tested with stale timestamps; no production write used | Complete |
+| Create/update field readback | Yes | Yes | Contract-tested; historical disposable-item live write remains the live evidence | Complete |
 
 ## Meaning of the statuses
 

@@ -12,3 +12,5 @@ The server is a local stdio MCP written in strict TypeScript. It communicates wi
 - `scripts/install.ps1`: reproducible build and user-level Codex registration.
 
 The repository does not include a browser extension. A browser-capable MCP host can read the active Polarion tab URL and pass it to `polarion_url`; all actual requirement reads and writes still go through this MCP server.
+
+Write calls pass through four independent gates: explicit target context, default-disabled write policy, project/document allowlists, and an exact operation confirmation. Updates and deletes can additionally require the caller's last-seen `updated` timestamp. Mutation results are read back and field-checked before being reported as verified.

@@ -95,3 +95,24 @@ export function requireWriteConfirmation(actual: string, expected: string): void
     throw new Error(`Write confirmation mismatch. Required exact value: ${expected}`);
   }
 }
+
+export function requireWriteAccess(
+  config: PolarionConfig,
+  projectId: string,
+  documentLocation?: string
+): void {
+  if (config.writeEnabled !== true) {
+    throw new Error("Polarion writes are disabled by configuration.");
+  }
+  if (!(config.writeProjectIds ?? []).includes(projectId)) {
+    throw new Error(`Project '${projectId}' is not in the Polarion write allowlist.`);
+  }
+  if (
+    documentLocation !== undefined &&
+    !(config.writeDocumentLocations ?? []).includes(documentLocation)
+  ) {
+    throw new Error(
+      `Document '${documentLocation}' is not in the Polarion write document allowlist.`
+    );
+  }
+}

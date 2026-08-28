@@ -5,6 +5,13 @@ function optionalEnv(name: string): string | undefined {
   return value ? value : undefined;
 }
 
+function csvEnv(name: string): string[] {
+  const value = optionalEnv(name);
+  return value
+    ? [...new Set(value.split(",").map((entry) => entry.trim()).filter(Boolean))]
+    : [];
+}
+
 function normalizeBaseUrl(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
   const parsed = new URL(trimmed);
@@ -50,7 +57,10 @@ export function loadConfig(): PolarionConfig {
     username: optionalEnv("POLARION_USERNAME"),
     password: optionalEnv("POLARION_PASSWORD"),
     accessToken: optionalEnv("POLARION_ACCESS_TOKEN"),
-    timeoutMs
+    timeoutMs,
+    writeEnabled: optionalEnv("POLARION_WRITES_ENABLED") === "true",
+    writeProjectIds: csvEnv("POLARION_WRITE_PROJECT_IDS"),
+    writeDocumentLocations: csvEnv("POLARION_WRITE_DOCUMENT_LOCATIONS")
   };
 }
 

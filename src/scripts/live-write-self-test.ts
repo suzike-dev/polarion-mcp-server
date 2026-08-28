@@ -22,6 +22,16 @@ const projectId = process.env.POLARION_TEST_PROJECT_ID?.trim();
 if (!projectId) {
   throw new Error("POLARION_TEST_PROJECT_ID is required for the opt-in live write self-test.");
 }
+if (process.env.POLARION_WRITES_ENABLED !== "true") {
+  throw new Error("POLARION_WRITES_ENABLED=true is required for the opt-in live write self-test.");
+}
+const allowedProjects = (process.env.POLARION_WRITE_PROJECT_IDS ?? "")
+  .split(",")
+  .map((entry) => entry.trim())
+  .filter(Boolean);
+if (!allowedProjects.includes(projectId)) {
+  throw new Error("POLARION_TEST_PROJECT_ID must be present in POLARION_WRITE_PROJECT_IDS.");
+}
 if (process.env.POLARION_CONFIRM_LIVE_WRITE_TEST !== `CREATE_UPDATE_DELETE:${projectId}`) {
   throw new Error(
     `Set POLARION_CONFIRM_LIVE_WRITE_TEST=CREATE_UPDATE_DELETE:${projectId} after explicit approval.`
