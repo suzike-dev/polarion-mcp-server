@@ -13,7 +13,7 @@ const transport = new StdioClientTransport({
     POLARION_WRITES_ENABLED: "false"
   }
 });
-const client = new Client({ name: "polarion-mcp-smoke-test", version: "0.5.0" });
+const client = new Client({ name: "polarion-mcp-smoke-test", version: "0.6.0" });
 
 function schemaProperties(tool: unknown): Record<string, unknown> {
   if (!tool || typeof tool !== "object") return {};
@@ -37,6 +37,7 @@ try {
     "polarion_list_document_requirements",
     "polarion_list_link_roles",
     "polarion_list_work_item_actions",
+    "polarion_perform_work_item_action",
     "polarion_query_work_items",
     "polarion_remove_work_item_link",
     "polarion_set_comment_resolved",
@@ -52,7 +53,7 @@ try {
     }
     const annotations = tool.annotations;
     if (!annotations) throw new Error(`${tool.name} is missing MCP annotations.`);
-    const isRead = !["create", "update", "delete", "add_", "remove_", "set_"].some((verb) =>
+    const isRead = !["create", "update", "delete", "add_", "remove_", "set_", "perform_"].some((verb) =>
       tool.name.includes(verb)
     );
     if (Boolean(annotations.readOnlyHint) !== isRead) {
@@ -65,6 +66,7 @@ try {
   const queryTool = tools.tools.find((tool) => tool.name === "polarion_query_work_items");
   const updateTool = tools.tools.find((tool) => tool.name === "polarion_update_work_item");
   const addLinkTool = tools.tools.find((tool) => tool.name === "polarion_add_work_item_link");
+  const workflowTool = tools.tools.find((tool) => tool.name === "polarion_perform_work_item_action");
   if (!Object.hasOwn(schemaProperties(queryTool), "offset")) {
     throw new Error("polarion_query_work_items must expose offset pagination.");
   }
@@ -73,6 +75,9 @@ try {
   }
   if (!Object.hasOwn(schemaProperties(addLinkTool), "expected_updated")) {
     throw new Error("polarion_add_work_item_link must expose expected_updated concurrency control.");
+  }
+  if (!Object.hasOwn(schemaProperties(workflowTool), "action_id") || !Object.hasOwn(schemaProperties(workflowTool), "expected_updated")) {
+    throw new Error("polarion_perform_work_item_action must expose action_id and expected_updated.");
   }
   const blockedWrite = await client.callTool({
     name: "polarion_create_work_item",

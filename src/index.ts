@@ -252,6 +252,64 @@ export function createServer(): McpServer {
   );
 
   server.registerTool(
+    "polarion_perform_work_item_action",
+    {
+      title: "执行 Polarion 工作项流程动作",
+      description:
+        "当用户明确要求依据 Polarion 工作流把某个工作项提交评审、批准、发布、退回或执行其他已配置状态流转时使用；应先调用 polarion_list_work_item_actions 获取当前可用的 action_id。执行前必须精确确认 WORKFLOW:<projectId>:<workItemId>:<actionId>。",
+      inputSchema: z
+        .object({
+          work_item_id: workItemIdSchema,
+          action_id: z.number().int().nonnegative(),
+          expected_updated: z.string().min(1).max(100).optional(),
+          confirmation: z.string().min(1).max(500),
+          project_id: projectIdSchema,
+          polarion_url: polarionUrlSchema,
+          response_format: responseFormatSchema
+        })
+        .strict(),
+      annotations: updateAnnotations
+    },
+    async ({
+      work_item_id,
+      action_id,
+      expected_updated,
+      confirmation,
+      project_id,
+      polarion_url,
+      response_format
+    }) => {
+      try {
+        const context = resolvePolarionContext(config, {
+          projectId: project_id,
+          polarionUrl: polarion_url,
+          requireExplicit: true
+        });
+        requireWriteConfirmation(
+          confirmation,
+          `WORKFLOW:${context.projectId}:${work_item_id}:${action_id}`
+        );
+        requireWriteAccess(config, context.projectId);
+        const result = await client.performWorkItemWorkflowAction({
+          projectId: context.projectId,
+          workItemId: work_item_id,
+          actionId: action_id,
+          expectedUpdated: expected_updated
+        });
+        const markdown = result.verified
+          ? `工作项 ${work_item_id} 已执行流程动作 ${result.action_name ?? action_id}，并回读确认状态为 ${result.actual_status ?? "未知"}。`
+          : `工作项 ${work_item_id} 已执行流程动作 ${result.action_name ?? action_id}，但回读状态 ${result.actual_status ?? "未知"} 与目标状态 ${result.target_status ?? "未提供"} 不一致。`;
+        return {
+          content: [{ type: "text", text: textResult(result, markdown, response_format as ResponseFormat) }],
+          structuredContent: result
+        };
+      } catch (error: unknown) {
+        return errorResult("工作流动作执行", error);
+      }
+    }
+  );
+
+  server.registerTool(
     "polarion_add_work_item_comment",
     {
       title: "添加 Polarion 工作项评论",

@@ -1,19 +1,20 @@
 # 发布验证记录
 
-版本：0.5.0
+版本：0.6.0
 日期：2026-08-28
 
 ## 自动化验证
 
 - TypeScript 严格编译：通过。
-- 单元及 SOAP 契约测试：30/30 通过。
-- MCP stdio 工具发现：14 个工具名称、Schema、副作用标注和触发场景 description 符合预期。
-- 14 个 description 均包含“当……时使用”的可判定触发语义，并明确容易混淆工具之间的选型边界。
+- 单元及 SOAP 契约测试：33/33 通过。
+- MCP stdio 工具发现：15 个工具名称、Schema、副作用标注和触发场景 description 符合预期。
+- 15 个 description 均包含“当……时使用”的可判定触发语义，并明确容易混淆工具之间的选型边界。
 - 评论新增契约：确认发送 `addComment`，富文本类型、标题和正文符合目标 WSDL，并按返回 URI 回读验证。
 - 评论状态契约：确认发送 `setResolvedComment`，再调用 `isResolvedComment` 独立验证最终状态。
 - 评论并发保护：工作项时间戳不一致时，在网络变更前拒绝新增或修改评论状态。
 - 审查上下文解析：非空评论、审批、附件、人员、自定义字段及流程动作契约测试通过。
-- 工作流动作读取：确认发送 `getAvailableActions` 和 `getUnavailableActions`，不调用 `performWorkflowAction`。
+- 工作流动作读取：确认发送 `getAvailableActions` 和 `getUnavailableActions`，只读工具不调用 `performWorkflowAction`。
+- 工作流动作执行：先确认 `action_id` 当前可用，再发送 `performWorkflowAction`；动作不可用或 `expected_updated` 过期时在网络写入前拒绝，执行后回读目标状态。
 - 建立链接契约：确认发送 `addLinkedItem`，源 URI、目标 URI 和角色字段符合目标 WSDL。
 - 解除链接契约：确认发送 `removeLinkedItem`，并使用该 WSDL 要求的 `linkedItemURI` 字段。
 - 链接回读：通过目标工作项的专用反向关联接口确认源 URI 与角色出现；解除后确认指定关系消失。
@@ -27,7 +28,7 @@
 
 - WSDL 可访问，SOAP 认证成功。
 - 目标项目成功读取 `workitem-link-role` 枚举，共 16 个角色：`parent`、`implements`、`refines`、`depends_on`、`duplicates`、`follow_up`、`verifies`、`assesses`、`triggered_by`、`mitigates`、`uses`、`affects`、`tracks`、`derived_from`、`branched_from`、`relates_to`。
-- 创建、修改、删除、建立链接、解除链接、新增评论、设置评论状态 7 类变更工具均使用正确确认值发起测试，但全部被测试子进程的只读策略在网络变更前拒绝。
+- 创建、修改、删除、建立链接、解除链接、新增评论、设置评论状态、执行流程动作 8 类变更工具均使用正确确认值发起测试，但全部被测试子进程的只读策略在网络变更前拒绝。
 - 既有文档、工作项、追踪关系、附件、评论、工作流和基线均未修改。
 - v0.3.1 的真实环境复核全程强制只读，没有创建临时工作项，也没有发送任何网络写请求。
 - v0.4.0 使用 `SPE-520` 只读复核：工作项 ID 和查询结果一致，返回 2 个附件元数据、3 个自定义字段、2 个可执行动作和 0 个不可执行动作。
@@ -44,6 +45,9 @@
 - v0.5.0 仅新建临时项 `SPE-1017` 和 `SPE-1018`；在 `SPE-1017` 上新增临时评论，完成设为已解决和重新打开的双向回读验证。
 - 两条临时项均已删除；独立读取结果为 `unresolvable=true`、`live_object=false`，评论随所属临时项一并清理。
 - `polarion_add_work_item_comment` 和 `polarion_set_comment_resolved` 的真实隔离写入闭环状态为完成。
+- v0.6.0 仅在新建临时项 `SPE-1024` 上执行流程 `action_id=3`，工作项状态回读为目标状态 `reviewed`，闭环状态为完成。
+- 本次成功闭环的 `SPE-1023`、`SPE-1024` 已删除；独立读取确认 `unresolvable=true`、`live_object=false`。
+- 前两轮隔离尝试中，Polarion 分别因负责人和解决结果为空拒绝 `Start Progress`/`Reject`；清理分支删除 `SPE-1019`～`SPE-1022`，独立读取同样确认四项均无存活对象。该现场结果证明“动作被列为可用”仍可能受业务必填字段约束。
 
 ## 当前验证边界
 

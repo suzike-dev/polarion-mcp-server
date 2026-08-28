@@ -2,6 +2,26 @@
 
 本文件记录项目各版本的重要变更。记录格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.0] - 2026-08-28
+
+### 新增
+
+- 新增 `polarion_perform_work_item_action`，用于执行提交评审、批准、发布、退回等 Polarion 已配置的工作流动作。
+- 工具要求先通过 `polarion_list_work_item_actions` 获取当前可用的数字 `action_id`，再使用 `WORKFLOW:<projectId>:<workItemId>:<actionId>` 精确确认；不再以直接修改 `status` 代替正式工作流。
+- 支持可选 `expected_updated` 并发保护；执行前再次读取可用动作，不可用动作或过期工作项均在网络写入前拒绝。
+
+### 变更原因与影响
+
+- 原版本只能查看工作流动作或直接修改状态，无法完整覆盖 Polarion 的审批、发布及退回规则。本版调用目标服务器 WSDL 的 `performWorkflowAction`，使流程权限、动作约束和审计记录仍由 Polarion 统一执行。
+- 修改范围仅涉及新增 MCP 工具、SOAP 客户端、隔离测试、文档和工具图；未改变现有工具的确认值、既有需求数据或 Polarion 配置。
+
+### 验证
+
+- 单元和 SOAP 契约测试覆盖动作可用、动作不可用、过期时间戳、请求参数和目标状态回读。
+- 强制只读真实环境确认 8 类写工具均在网络变更前拒绝。
+- 真实写入闭环仅操作脚本新建的项目级临时项 `SPE-1023`、`SPE-1024`；在 `SPE-1024` 上执行 `action_id=3`，回读确认目标状态为 `reviewed`，随后删除两项并独立确认不存在存活对象。
+- 初始临时 task/requirement 动作因负责人或解决结果必填条件被 Polarion 拒绝；对应临时项 `SPE-1019`～`SPE-1022` 均由清理分支删除，并独立确认 `unresolvable=true`。正式工作项和既有流程记录始终未作为测试数据。
+
 ## [0.5.0] - 2026-08-28
 
 ### 新增

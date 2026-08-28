@@ -27,9 +27,9 @@ if (process.env.POLARION_TEST_SANDBOX_ACK !== `ISOLATED_TEMP_ITEMS_ONLY:${projec
     `Set POLARION_TEST_SANDBOX_ACK=ISOLATED_TEMP_ITEMS_ONLY:${projectId} only after confirming the test may create and delete new project-level temporary items without touching existing requirements.`
   );
 }
-if (process.env.POLARION_CONFIRM_LIVE_WRITE_TEST !== `CREATE_UPDATE_LINK_UNLINK_COMMENT_RESOLVE_DELETE:${projectId}`) {
+if (process.env.POLARION_CONFIRM_LIVE_WRITE_TEST !== `CREATE_UPDATE_LINK_UNLINK_COMMENT_RESOLVE_WORKFLOW_DELETE:${projectId}`) {
   throw new Error(
-    `Set POLARION_CONFIRM_LIVE_WRITE_TEST=CREATE_UPDATE_LINK_UNLINK_COMMENT_RESOLVE_DELETE:${projectId} after explicit approval.`
+    `Set POLARION_CONFIRM_LIVE_WRITE_TEST=CREATE_UPDATE_LINK_UNLINK_COMMENT_RESOLVE_WORKFLOW_DELETE:${projectId} after explicit approval.`
   );
 }
 
@@ -59,7 +59,7 @@ function newClient(): { client: Client; transport: StdioClientTransport } {
     env: childEnv
   });
   return {
-    client: new Client({ name: "polarion-live-write-self-test", version: "0.5.0" }),
+    client: new Client({ name: "polarion-live-write-self-test", version: "0.6.0" }),
     transport
   };
 }
@@ -68,6 +68,8 @@ let connection = newClient();
 let connected = false;
 let workItemId: string | undefined;
 let targetWorkItemId: string | undefined;
+let workflowActionId: number | undefined;
+let workflowTargetStatus: string | undefined;
 const deletedIds = new Set<string>();
 
 async function getExists(client: Client, id: string): Promise<boolean> {
@@ -238,6 +240,52 @@ try {
     throw new Error("Comment reopen readback verification failed.");
   }
 
+  const workflowActions = structured(
+    await connection.client.callTool({
+      name: "polarion_list_work_item_actions",
+      arguments: {
+        project_id: projectId,
+        work_item_id: targetWorkItemId,
+        response_format: "json"
+      }
+    })
+  );
+  const availableActions = Array.isArray(workflowActions.available)
+    ? workflowActions.available.filter(isRecord)
+    : [];
+  const candidateActions = availableActions.filter((entry) => typeof entry.action_id === "number");
+  if (candidateActions.length === 0) {
+    throw new Error("Temporary work item has no currently available workflow action to verify.");
+  }
+  const workflowFailures: string[] = [];
+  for (const candidate of candidateActions) {
+    const candidateId = candidate.action_id as number;
+    const result = await connection.client.callTool({
+      name: "polarion_perform_work_item_action",
+      arguments: {
+        project_id: projectId,
+        work_item_id: targetWorkItemId,
+        action_id: candidateId,
+        confirmation: `WORKFLOW:${projectId}:${targetWorkItemId}:${candidateId}`,
+        response_format: "json"
+      }
+    });
+    if (result.isError) {
+      workflowFailures.push(`${String(candidate.action_name ?? candidateId)}: ${resultText(result)}`);
+      continue;
+    }
+    const workflowResult = structured(result);
+    if (workflowResult.verified !== true) {
+      throw new Error("Workflow action executed but target-status readback verification failed.");
+    }
+    workflowActionId = candidateId;
+    workflowTargetStatus = typeof candidate.target_status === "string" ? candidate.target_status : undefined;
+    break;
+  }
+  if (workflowActionId === undefined) {
+    throw new Error(`No available workflow action passed its configured preconditions: ${workflowFailures.join(" | ")}`);
+  }
+
   await deleteTemporary(connection.client, targetWorkItemId);
   deletedIds.add(targetWorkItemId);
   await deleteTemporary(connection.client, workItemId);
@@ -263,6 +311,9 @@ try {
         commented: true,
         comment_resolved: true,
         comment_reopened: true,
+        workflow_action_id: workflowActionId,
+        workflow_target_status: workflowTargetStatus,
+        workflow_verified: true,
         deleted: true
       },
       null,

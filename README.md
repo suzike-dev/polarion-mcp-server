@@ -1,11 +1,11 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.5.0-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.6.0-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
-一个开源、可安装、带写入防护的 Polarion Model Context Protocol（MCP）服务器。它通过目标 Polarion 安装自带的 SOAP Web Services 读取 LiveDoc、工作项和追踪关系，并在明确确认后执行创建、修改、删除、评论以及追踪关系维护。
+一个开源、可安装、带写入防护的 Polarion Model Context Protocol（MCP）服务器。它通过目标 Polarion 安装自带的 SOAP Web Services 读取 LiveDoc、工作项和追踪关系，并在明确确认后执行创建、修改、删除、评论、正式工作流动作以及追踪关系维护。
 
 > Windows 提供一键安装和 DPAPI 凭据加密。Linux/macOS 可以使用 Node.js 与环境变量手动运行。仓库不包含任何账号、密码、token、cookie、私有服务器地址、项目 ID 或需求正文。
 
@@ -24,6 +24,7 @@
 | `polarion_query_work_items` | 执行限定到项目的 Lucene 查询 | 无；需要查询权限 |
 | `polarion_list_link_roles` | 读取项目中有效的追踪关系角色 | 无 |
 | `polarion_list_work_item_actions` | 查看当前可执行及不可执行的流程动作与原因 | 无 |
+| `polarion_perform_work_item_action` | 执行当前可用的正式流程动作并回读目标状态 | 修改状态/流程 |
 | `polarion_add_work_item_comment` | 新增顶层评审评论并回读验证 | 新增评论 |
 | `polarion_set_comment_resolved` | 标记评论已解决或重新打开并独立验证 | 修改评论 |
 | `polarion_create_work_item` | 在项目或指定 LiveDoc 中创建工作项 | 创建 |
@@ -249,7 +250,7 @@ npm run build
 
 ```powershell
 npm test                 # 严格编译 + 单元/契约测试
-npm run smoke            # MCP 协议和 14 个工具清单
+npm run smoke            # MCP 协议和 15 个工具清单
 npm audit --omit=dev     # 生产依赖漏洞检查
 ```
 
@@ -268,17 +269,18 @@ npm run integration:secure
 ```powershell
 $env:POLARION_TEST_PROJECT_ID = "MY_PROJECT"
 $env:POLARION_TEST_SANDBOX_ACK = "ISOLATED_TEMP_ITEMS_ONLY:MY_PROJECT"
-$env:POLARION_CONFIRM_LIVE_WRITE_TEST = "CREATE_UPDATE_LINK_UNLINK_COMMENT_RESOLVE_DELETE:MY_PROJECT"
+$env:POLARION_CONFIRM_LIVE_WRITE_TEST = "CREATE_UPDATE_LINK_UNLINK_COMMENT_RESOLVE_WORKFLOW_DELETE:MY_PROJECT"
 npm run integration:write-self-test
 ```
 
-该测试只创建两条全新的项目级临时 `task`，修改源项、建立并解除临时项之间的关系、新增临时评论、将评论设为已解决后重新打开，最后删除两条临时项。它不会把临时项加入 LiveDoc，也不会修改任何既有工作项；Polarion 仍可能保留测试操作的审计历史。
+该测试只创建两条全新的项目级临时 `task`，修改源项、建立并解除临时项之间的关系、新增临时评论、将评论设为已解决后重新打开，并在其中一条临时项上执行一个当前可用的正式工作流动作，最后删除两条临时项。它不会把临时项加入 LiveDoc，也不会修改任何既有工作项；Polarion 仍可能保留测试操作的审计历史。
 
 ## 已知条件与限制
 
 - `polarion_query_work_items` 需要对应 SOAP 查询权限；有些账号能直接读取已知 ID，但不能执行全局 Lucene 查询。
 - `polarion_query_work_items` 支持 `offset`/`limit`，并通过独立计数请求返回真实总数；当前通用SOAP接口没有原生offset，因此一次最多读取前1000条结果中的一个窗口。
 - 工作项类型、状态和工作流因 Polarion 项目而异，创建工具不提供通用默认类型。
+- 正式状态流转应先读取可用动作并使用 `polarion_perform_work_item_action`；直接更新 `status` 仅适用于用户明确要求且服务器允许直接字段修改的场景。
 - 创建到 LiveDoc 的 SOAP 请求具有契约测试，但发布前没有在正式文档中执行破坏性验证。
 - 当前浏览器自动关联由 MCP Host 编排，不是 MCP 直接读取浏览器。
 - Windows DPAPI 安装脚本仅支持 Windows；其他系统使用环境变量或自行接入系统 keychain。

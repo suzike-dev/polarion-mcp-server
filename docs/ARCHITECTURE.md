@@ -8,7 +8,7 @@ The server is a local stdio MCP written in strict TypeScript. It communicates wi
 - `src/context.ts`: project/document resolution from explicit IDs and same-origin portal URLs.
 - `src/soap.ts`: SOAP 1.1 sessions, XML parsing, response normalization, and CRUD operations.
 - Traceability operations use Polarion's `workitem-link-role` enumeration plus `addLinkedItem`/`removeLinkedItem`, followed by target-side `getBackLinkedWorkitems` verification of the exact source URI and role.
-- Review context is normalized from the WorkItem SOAP graph; workflow inspection combines `getAvailableActions` and `getUnavailableActions` and never performs a transition.
+- Review context is normalized from the WorkItem SOAP graph; workflow inspection combines `getAvailableActions` and `getUnavailableActions` without side effects. Formal transitions recheck the selected action, call `performWorkflowAction`, and read back the target status.
 - Review mutations use `addComment` plus URI-based content readback, and `setResolvedComment` plus the independent `isResolvedComment` verification operation.
 - `scripts/setup-credentials.ps1`: Windows DPAPI credential enrollment.
 - `scripts/start-secure.ps1`: transient secret injection and MCP process launch.

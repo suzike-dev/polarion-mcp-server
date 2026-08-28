@@ -15,6 +15,7 @@ import type {
   PolarionWorkflowAction,
   PolarionWorkItem,
   WorkItemWorkflowActions,
+  WorkflowActionMutationResult,
   WorkItemLinkMutationResult,
   WorkItemMutationResult
 } from "./types.js";
@@ -587,6 +588,61 @@ export class PolarionSoapClient {
       current_status: item.status,
       available: asArray(unwrapSoapReturn(availableXml, "getAvailableActionsReturn")).map(normalizeWorkflowAction),
       unavailable: asArray(unwrapSoapReturn(unavailableXml, "getUnavailableActionsReturn")).map(normalizeWorkflowAction)
+    };
+  }
+
+  public async performWorkItemWorkflowAction(input: {
+    projectId: string;
+    workItemId: string;
+    actionId: number;
+    expectedUpdated?: string | undefined;
+  }): Promise<WorkflowActionMutationResult> {
+    const item = await this.getWorkItem(input.projectId, input.workItemId);
+    if (!item.uri) throw new Error(`Work item '${input.workItemId}' did not return a URI.`);
+    if (input.expectedUpdated !== undefined && item.updated !== input.expectedUpdated) {
+      throw new Error(
+        `Work item '${input.workItemId}' changed since it was read (expected updated=${input.expectedUpdated}, actual=${item.updated ?? "unknown"}).`
+      );
+    }
+    const availableXml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "getAvailableActions",
+      `<svc:workitemURI>${escapeXml(item.uri)}</svc:workitemURI>`
+    );
+    const available = asArray(unwrapSoapReturn(availableXml, "getAvailableActionsReturn")).map(
+      normalizeWorkflowAction
+    );
+    const action = available.find((entry) => entry.action_id === input.actionId);
+    if (!action) {
+      throw new Error(
+        `Workflow action '${input.actionId}' is not currently available for work item '${input.workItemId}'. Call polarion_list_work_item_actions and choose an available action_id.`
+      );
+    }
+    await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "performWorkflowAction",
+      `<svc:workitemURI>${escapeXml(item.uri)}</svc:workitemURI>` +
+        `<svc:actionId>${input.actionId}</svc:actionId>`
+    );
+    const readback = await this.getWorkItem(input.projectId, input.workItemId);
+    const verified = action.target_status
+      ? readback.status === action.target_status
+      : readback.updated !== item.updated || readback.status !== item.status;
+    return {
+      operation: "perform_workflow_action",
+      project_id: input.projectId,
+      work_item_id: input.workItemId,
+      action_id: input.actionId,
+      action_name: action.action_name,
+      native_action_id: action.native_action_id,
+      previous_status: item.status,
+      target_status: action.target_status,
+      actual_status: readback.status,
+      executed: true,
+      verified,
+      item: readback
     };
   }
 

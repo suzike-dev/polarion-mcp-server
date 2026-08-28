@@ -44,7 +44,7 @@ const transport = new StdioClientTransport({
   ],
   env: childEnv
 });
-const client = new Client({ name: "polarion-secure-integration-test", version: "0.5.0" });
+const client = new Client({ name: "polarion-secure-integration-test", version: "0.6.0" });
 
 try {
   await client.connect(transport);
@@ -90,6 +90,10 @@ try {
       {
         name: "polarion_set_comment_resolved",
         arguments: { project_id: projectId, work_item_id: dummyId, comment_id: "comment-1", resolved: true, confirmation: `RESOLVE_COMMENT:${projectId}:${dummyId}:comment-1:true` }
+      },
+      {
+        name: "polarion_perform_work_item_action",
+        arguments: { project_id: projectId, work_item_id: dummyId, action_id: 1, confirmation: `WORKFLOW:${projectId}:${dummyId}:1` }
       }
     ] as const;
     guardedWritesRejected = {};

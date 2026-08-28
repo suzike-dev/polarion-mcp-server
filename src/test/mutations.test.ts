@@ -367,3 +367,59 @@ test("comment mutation rejects a stale work-item timestamp before network mutati
   );
   assert.doesNotMatch(requests.join("\n"), /<svc:addComment>/);
 });
+
+test("performWorkItemWorkflowAction executes an available action and verifies target status", async () => {
+  const requests: string[] = [];
+  const current = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:wi"><id>REQ-1</id><status><id>draft</id></status><updated>2026-08-28T01:00:00Z</updated></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const actions = '<getAvailableActionsResponse><getAvailableActionsReturn><actionId>7</actionId><actionName>发布</actionName><nativeActionId>release</nativeActionId><targetStatus>released</targetStatus></getAvailableActionsReturn></getAvailableActionsResponse>';
+  const readback = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:wi"><id>REQ-1</id><status><id>released</id></status><updated>2026-08-28T01:00:01Z</updated></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const client = fakeClient(
+    [response("<logInResponse/>", true), response(current), response(actions), response("<performWorkflowActionResponse/>"), response(readback)],
+    requests
+  );
+
+  const result = await client.performWorkItemWorkflowAction({
+    projectId: "PROJECT",
+    workItemId: "REQ-1",
+    actionId: 7,
+    expectedUpdated: "2026-08-28T01:00:00Z"
+  });
+  assert.equal(result.verified, true);
+  assert.equal(result.previous_status, "draft");
+  assert.equal(result.target_status, "released");
+  assert.equal(result.actual_status, "released");
+  assert.match(requests[3] ?? "", /<svc:performWorkflowAction>/);
+  assert.match(requests[3] ?? "", /<svc:workitemURI>subterra:wi<\/svc:workitemURI>/);
+  assert.match(requests[3] ?? "", /<svc:actionId>7<\/svc:actionId>/);
+});
+
+test("performWorkItemWorkflowAction rejects an action that is not currently available", async () => {
+  const requests: string[] = [];
+  const current = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:wi"><id>REQ-1</id><status><id>draft</id></status></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const actions = '<getAvailableActionsResponse><getAvailableActionsReturn><actionId>3</actionId><actionName>提交</actionName><targetStatus>review</targetStatus></getAvailableActionsReturn></getAvailableActionsResponse>';
+  const client = fakeClient([response("<logInResponse/>", true), response(current), response(actions)], requests);
+
+  await assert.rejects(
+    () => client.performWorkItemWorkflowAction({ projectId: "PROJECT", workItemId: "REQ-1", actionId: 7 }),
+    /not currently available/
+  );
+  assert.doesNotMatch(requests.join("\n"), /<svc:performWorkflowAction>/);
+});
+
+test("performWorkItemWorkflowAction rejects stale expected_updated before action lookup or mutation", async () => {
+  const requests: string[] = [];
+  const current = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:wi"><id>REQ-1</id><updated>2026-08-28T01:00:00Z</updated></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const client = fakeClient([response("<logInResponse/>", true), response(current)], requests);
+
+  await assert.rejects(
+    () => client.performWorkItemWorkflowAction({
+      projectId: "PROJECT",
+      workItemId: "REQ-1",
+      actionId: 7,
+      expectedUpdated: "2026-08-27T01:00:00Z"
+    }),
+    /changed since it was read/
+  );
+  assert.equal(requests.length, 2);
+  assert.doesNotMatch(requests.join("\n"), /getAvailableActions|performWorkflowAction/);
+});

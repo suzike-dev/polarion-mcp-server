@@ -102,6 +102,21 @@ export interface WorkItemWorkflowActions {
   unavailable: PolarionWorkflowAction[];
 }
 
+export interface WorkflowActionMutationResult {
+  operation: "perform_workflow_action";
+  project_id: string;
+  work_item_id: string;
+  action_id: number;
+  action_name?: string | undefined;
+  native_action_id?: string | undefined;
+  previous_status?: string | undefined;
+  target_status?: string | undefined;
+  actual_status?: string | undefined;
+  executed: boolean;
+  verified: boolean;
+  item?: PolarionWorkItem | undefined;
+}
+
 export interface CommentMutationResult {
   operation: "add_comment" | "set_comment_resolved";
   project_id: string;

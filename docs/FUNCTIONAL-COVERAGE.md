@@ -12,6 +12,7 @@ This matrix distinguishes implementation coverage from behavior that depends on 
 | Work-item comments | Yes | Yes | Isolated add, readback, resolve, and reopen verified | Complete |
 | Work-item approvals | Yes | Yes | Live project has no non-empty queryable sample | Partial |
 | `polarion_list_work_item_actions` | Yes | Yes | Two available actions read from `SPE-520` | Complete |
+| `polarion_perform_work_item_action` | Yes | Yes | Isolated temporary-item workflow transition and status readback | Complete |
 | `polarion_query_work_items` | Yes | Yes | Live query, real count, and offset window verified | Complete |
 | `polarion_list_link_roles` | Yes | Yes | 16 configured roles read from live server | Complete |
 | `polarion_create_work_item` (project-level) | Yes | Yes | Reversible live test verified | Complete |

@@ -14,7 +14,7 @@ If both project fields are supplied, their project IDs must match.
 
 ## 自动路由原则
 
-工具 description 既描述能力，也描述触发场景。Agent 应先根据用户意图区分：连接诊断、已知 ID 读取、条件查询、文档内盘点、流程动作判断、新建、字段修改、新增评论、评论解决状态、关系角色查询、建立关系、解除关系和永久删除；写操作仍须用户明确提出相应变更并提供精确确认值。
+工具 description 既描述能力，也描述触发场景。Agent 应先根据用户意图区分：连接诊断、已知 ID 读取、条件查询、文档内盘点、流程动作判断、正式流程执行、新建、字段修改、新增评论、评论解决状态、关系角色查询、建立关系、解除关系和永久删除；写操作仍须用户明确提出相应变更并提供精确确认值。
 
 ## `polarion_status`
 
@@ -51,6 +51,14 @@ Required field: `work_item_id`.
 必填字段：`work_item_id`。工具先解析工作项 URI，再分别读取可执行和不可执行动作，返回动作名称、原生动作 ID、目标状态、所需特性和不可用原因；不会调用或执行任何流程动作。
 
 触发场景：用户要判断某项需求当前能否提交评审、批准、发布、退回或执行其他状态流转，以及为什么某动作不可用。
+
+## `polarion_perform_work_item_action`
+
+必填字段：明确项目上下文、`work_item_id`、数字 `action_id` 和 `confirmation`；`expected_updated` 可选但建议提供。确认值必须是 `WORKFLOW:<projectId>:<workItemId>:<actionId>`。
+
+工具先读取当前可用动作，只有指定 `action_id` 仍然可用时才调用 `performWorkflowAction`；完成后回读工作项，并优先按动作声明的目标状态验证结果。
+
+触发场景：用户明确要求把工作项提交评审、批准、发布、退回或执行其他 Polarion 已配置流程动作。调用前先用 `polarion_list_work_item_actions` 选择当前可用动作；普通标题或描述编辑不使用此工具。
 
 ## `polarion_query_work_items`
 
@@ -92,7 +100,7 @@ Required fields: explicit project context, `work_item_id`, and `confirmation`. A
 
 Confirmation must be `UPDATE:<projectId>:<workItemId>`. Only supplied fields are serialized.
 
-触发场景：用户明确要求修改已有工作项的标题、描述、类型或状态；追踪关系维护应使用专用关联工具。
+触发场景：用户明确要求修改已有工作项的标题、描述、类型或直接状态字段；已配置的提交评审、批准、发布或退回应优先使用正式流程动作工具，追踪关系维护应使用专用关联工具。
 
 ## `polarion_add_work_item_link`
 
