@@ -2,6 +2,21 @@
 
 本文件记录项目各版本的重要变更。记录格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.0] - 2026-08-28
+
+### 新增
+
+- 扩展 `polarion_get_work_item`，返回作者、负责人、上一状态、优先级、严重度、解决结果、到期日期、评论、审批、附件元数据和自定义字段。
+- 新增只读工具 `polarion_list_work_item_actions`，列出工作项当前可执行及不可执行的流程动作、目标状态、所需特性和不可用原因。
+- 评论保留父子关系、解决状态和标签；附件只返回元数据，不下载文件内容。
+
+### 验证
+
+- 使用目标服务器真实 WSDL 核对 WorkItem、Comment、Approval、Attachment 和 WorkflowAction 数据结构及 `getAvailableActions`/`getUnavailableActions` 契约。
+- 单元和 SOAP 契约测试覆盖非空评论、审批、附件、人员和流程动作解析。
+- 强制只读真实环境中，`SPE-520` 成功返回 2 个附件元数据、3 个自定义字段和 2 个可执行流程动作；项目当前没有带评论或审批的可查询样本，因此这两类非空现场样本保留为 partial。
+- 本版真实环境验证未创建、修改或删除任何 Polarion 内容。
+
 ## [0.3.1] - 2026-08-28
 
 ### 修复
@@ -103,6 +118,7 @@
 
 - 完成首个只读 SOAP 概念验证版本。
 
+[0.4.0]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.4.0
 [0.3.1]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.3.1
 [0.3.0]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.3.0
 [0.2.4]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.4

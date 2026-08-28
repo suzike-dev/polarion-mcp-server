@@ -14,7 +14,7 @@ If both project fields are supplied, their project IDs must match.
 
 ## 自动路由原则
 
-工具 description 既描述能力，也描述触发场景。Agent 应先根据用户意图区分：连接诊断、已知 ID 读取、条件查询、文档内盘点、新建、字段修改、关系角色查询、建立关系、解除关系和永久删除；写操作仍须用户明确提出相应变更并提供精确确认值。
+工具 description 既描述能力，也描述触发场景。Agent 应先根据用户意图区分：连接诊断、已知 ID 读取、条件查询、文档内盘点、流程动作判断、新建、字段修改、关系角色查询、建立关系、解除关系和永久删除；写操作仍须用户明确提出相应变更并提供精确确认值。
 
 ## `polarion_status`
 
@@ -42,9 +42,15 @@ The SOAP service returns the document collection; pagination is applied before t
 
 Required field: `work_item_id`.
 
-Returns the normalized title, type, status, rich-text description, document position, direct links, custom fields, URI, timestamps, and tombstone state.
+返回标题、类型、状态、富文本描述、作者、负责人、优先级、严重度、解决结果、到期日期、评论、审批、附件元数据、文档位置、直接链接、自定义字段、URI、时间戳和 tombstone 状态。附件内容不会由该工具下载。
 
-触发场景：用户已经知道一个准确工作项 ID，并要读取其详情或追踪关系；不知道 ID、需要筛选时改用查询工具。
+触发场景：用户已经知道一个准确工作项 ID，并要读取其详情、审查上下文或追踪关系；不知道 ID、需要筛选时改用查询工具。
+
+## `polarion_list_work_item_actions`
+
+必填字段：`work_item_id`。工具先解析工作项 URI，再分别读取可执行和不可执行动作，返回动作名称、原生动作 ID、目标状态、所需特性和不可用原因；不会调用或执行任何流程动作。
+
+触发场景：用户要判断某项需求当前能否提交评审、批准、发布、退回或执行其他状态流转，以及为什么某动作不可用。
 
 ## `polarion_query_work_items`
 

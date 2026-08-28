@@ -3,11 +3,17 @@ import { credentialsConfigured } from "./config.js";
 import type {
   ConnectionStatus,
   PolarionConfig,
+  PolarionApproval,
+  PolarionAttachment,
+  PolarionComment,
   PolarionCustomField,
   PolarionDocument,
   PolarionEnumOption,
   PolarionLink,
+  PolarionUserSummary,
+  PolarionWorkflowAction,
   PolarionWorkItem,
+  WorkItemWorkflowActions,
   WorkItemLinkMutationResult,
   WorkItemMutationResult
 } from "./types.js";
@@ -48,6 +54,11 @@ function isRecord(value: unknown): value is UnknownRecord {
 function asArray(value: unknown): unknown[] {
   if (value === undefined || value === null) return [];
   return Array.isArray(value) ? value : [value];
+}
+
+function arrayMembers(value: unknown, memberName: string): unknown[] {
+  if (isRecord(value) && Object.hasOwn(value, memberName)) return asArray(value[memberName]);
+  return asArray(value);
 }
 
 function primitive(value: unknown): string | boolean | number | undefined {
@@ -103,6 +114,12 @@ function integerValue(value: unknown): number | undefined {
   const result = primitive(value);
   const parsed = typeof result === "number" ? result : Number(result);
   return Number.isInteger(parsed) ? parsed : undefined;
+}
+
+function numberValue(value: unknown): number | undefined {
+  const result = primitive(value);
+  const parsed = typeof result === "number" ? result : Number(result);
+  return Number.isFinite(parsed) ? parsed : undefined;
 }
 
 function findFirstByKey(value: unknown, key: string): unknown {
@@ -199,10 +216,92 @@ function normalizeLinks(value: unknown): PolarionLink[] {
 }
 
 function normalizeCustomFields(value: unknown): PolarionCustomField[] {
-  return asArray(value)
+  return arrayMembers(value, "Custom")
     .filter(isRecord)
     .map((field) => ({ key: stringValue(field.key) ?? "", value: field.value }))
     .filter((field) => field.key.length > 0);
+}
+
+function normalizeUser(value: unknown): PolarionUserSummary | undefined {
+  if (!isRecord(value)) return undefined;
+  const user = {
+    id: stringValue(value.id),
+    name: stringValue(value.name),
+    uri: stringValue(value["@_uri"] ?? value.uri)
+  };
+  return Object.values(user).some((entry) => entry !== undefined) ? user : undefined;
+}
+
+function normalizeUsers(value: unknown): PolarionUserSummary[] {
+  return arrayMembers(value, "User").map(normalizeUser).filter((user): user is PolarionUserSummary => user !== undefined);
+}
+
+function normalizeStringArray(value: unknown): string[] {
+  let members = asArray(value);
+  if (isRecord(value)) {
+    for (const key of ["string", "SubterraURI"]) {
+      if (Object.hasOwn(value, key)) {
+        members = asArray(value[key]);
+        break;
+      }
+    }
+  }
+  return members.map(stringValue).filter((entry): entry is string => entry !== undefined);
+}
+
+function normalizeComments(value: unknown): PolarionComment[] {
+  return arrayMembers(value, "Comment")
+    .filter(isRecord)
+    .map((comment) => {
+      const text = textObject(comment.text);
+      return {
+        id: stringValue(comment.id),
+        title: stringValue(comment.title),
+        text: text.content,
+        text_type: text.type,
+        created: stringValue(comment.created),
+        resolved: booleanValue(comment.resolved),
+        author: normalizeUser(comment.author),
+        parent_comment_uri: stringValue(comment.parentCommentURI),
+        child_comment_uris: normalizeStringArray(comment.childCommentURIs),
+        tags: arrayMembers(comment.tags, "EnumOptionId").map(enumId).filter((tag): tag is string => tag !== undefined),
+        uri: stringValue(comment["@_uri"] ?? comment.uri)
+      };
+    });
+}
+
+function normalizeApprovals(value: unknown): PolarionApproval[] {
+  return arrayMembers(value, "Approval")
+    .filter(isRecord)
+    .map((approval) => ({ status: enumId(approval.status), user: normalizeUser(approval.user) }));
+}
+
+function normalizeAttachments(value: unknown): PolarionAttachment[] {
+  return arrayMembers(value, "Attachment")
+    .filter(isRecord)
+    .map((attachment) => ({
+      id: stringValue(attachment.id),
+      title: stringValue(attachment.title),
+      file_name: stringValue(attachment.fileName),
+      length: numberValue(attachment.length),
+      updated: stringValue(attachment.updated),
+      author: normalizeUser(attachment.author),
+      uri: stringValue(attachment["@_uri"] ?? attachment.uri)
+    }));
+}
+
+function normalizeWorkflowAction(value: unknown): PolarionWorkflowAction {
+  const action = isRecord(value) ? value : {};
+  return {
+    action_id: integerValue(action.actionId),
+    action_name: stringValue(action.actionName),
+    native_action_id: stringValue(action.nativeActionId),
+    target_status: enumId(action.targetStatus),
+    required_features: normalizeStringArray(action.requiredFeatures),
+    suggested_features: normalizeStringArray(action.suggestedFeatures),
+    cleaned_features: normalizeStringArray(action.cleanedFeatures),
+    unavailability_message: stringValue(action.unavailabilityMessage)
+  };
 }
 
 export function normalizeWorkItem(value: unknown): PolarionWorkItem {
@@ -213,6 +312,10 @@ export function normalizeWorkItem(value: unknown): PolarionWorkItem {
     title: stringValue(item.title),
     type: enumId(item.type),
     status: enumId(item.status),
+    previous_status: enumId(item.previousStatus),
+    priority: enumId(item.priority),
+    severity: enumId(item.severity),
+    resolution: enumId(item.resolution),
     description: description.content,
     description_type: description.type,
     outline_number: stringValue(item.outlineNumber),
@@ -221,6 +324,12 @@ export function normalizeWorkItem(value: unknown): PolarionWorkItem {
     uri: stringValue(item["@_uri"] ?? item.uri),
     created: stringValue(item.created),
     updated: stringValue(item.updated),
+    due_date: stringValue(item.dueDate),
+    author: normalizeUser(item.author),
+    assignees: normalizeUsers(item.assignee),
+    comments: normalizeComments(item.comments),
+    approvals: normalizeApprovals(item.approvals),
+    attachments: normalizeAttachments(item.attachments),
     unresolvable: booleanValue(item["@_unresolvable"] ?? item.unresolvable),
     linked_work_items: normalizeLinks(item.linkedWorkItems),
     custom_fields: normalizeCustomFields(item.customFields)
@@ -449,6 +558,35 @@ export class PolarionSoapClient {
         `<svc:workitemId>${escapeXml(workItemId)}</svc:workitemId>`
     );
     return normalizeWorkItem(unwrapSoapReturn(xml, "getWorkItemByIdReturn"));
+  }
+
+  public async listWorkItemWorkflowActions(
+    projectId: string,
+    workItemId: string
+  ): Promise<WorkItemWorkflowActions> {
+    const item = await this.getWorkItem(projectId, workItemId);
+    if (!item.uri) throw new Error(`Work item '${workItemId}' did not return a URI.`);
+    const [availableXml, unavailableXml] = await Promise.all([
+      this.request(
+        "TrackerWebService",
+        TRACKER_SERVICE_NAMESPACE,
+        "getAvailableActions",
+        `<svc:workitemURI>${escapeXml(item.uri)}</svc:workitemURI>`
+      ),
+      this.request(
+        "TrackerWebService",
+        TRACKER_SERVICE_NAMESPACE,
+        "getUnavailableActions",
+        `<svc:workitemURI>${escapeXml(item.uri)}</svc:workitemURI>`
+      )
+    ]);
+    return {
+      project_id: projectId,
+      work_item_id: workItemId,
+      current_status: item.status,
+      available: asArray(unwrapSoapReturn(availableXml, "getAvailableActionsReturn")).map(normalizeWorkflowAction),
+      unavailable: asArray(unwrapSoapReturn(unavailableXml, "getUnavailableActionsReturn")).map(normalizeWorkflowAction)
+    };
   }
 
   public async listLinkRoles(projectId: string): Promise<PolarionEnumOption[]> {

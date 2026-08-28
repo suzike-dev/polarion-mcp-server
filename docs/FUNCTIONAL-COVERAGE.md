@@ -8,6 +8,9 @@ This matrix distinguishes implementation coverage from behavior that depends on 
 | `polarion_get_document` | Yes | Yes | LiveDoc metadata verified | Complete |
 | `polarion_list_document_requirements` | Yes | Yes | Document work-item list verified | Complete |
 | `polarion_get_work_item` | Yes | Yes | Work-item readback verified | Complete |
+| Work-item attachments and custom fields | Yes | Yes | Non-empty live metadata verified on `SPE-520` | Complete |
+| Work-item comments and approvals | Yes | Yes | Live project has no non-empty queryable sample | Partial |
+| `polarion_list_work_item_actions` | Yes | Yes | Two available actions read from `SPE-520` | Complete |
 | `polarion_query_work_items` | Yes | Yes | Live query, real count, and offset window verified | Complete |
 | `polarion_list_link_roles` | Yes | Yes | 16 configured roles read from live server | Complete |
 | `polarion_create_work_item` (project-level) | Yes | Yes | Reversible live test verified | Complete |

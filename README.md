@@ -1,7 +1,7 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.3.1-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.4.0-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
@@ -20,9 +20,10 @@
 | `polarion_status` | 检查 WSDL、凭据和 SOAP 认证 | 无 |
 | `polarion_get_document` | 读取 LiveDoc/Module 元数据 | 无 |
 | `polarion_list_document_requirements` | 分页读取文档内工作项 | 无 |
-| `polarion_get_work_item` | 按 ID 读取工作项、描述和链接 | 无 |
+| `polarion_get_work_item` | 按 ID 读取字段、评论、审批、附件元数据和链接 | 无 |
 | `polarion_query_work_items` | 执行限定到项目的 Lucene 查询 | 无；需要查询权限 |
 | `polarion_list_link_roles` | 读取项目中有效的追踪关系角色 | 无 |
+| `polarion_list_work_item_actions` | 查看当前可执行及不可执行的流程动作与原因 | 无 |
 | `polarion_create_work_item` | 在项目或指定 LiveDoc 中创建工作项 | 创建 |
 | `polarion_update_work_item` | 选择性修改标题、描述、类型或状态 | 修改 |
 | `polarion_add_work_item_link` | 建立两个工作项之间的追踪关系并回读验证 | 修改关系 |
@@ -246,7 +247,7 @@ npm run build
 
 ```powershell
 npm test                 # 严格编译 + 单元/契约测试
-npm run smoke            # MCP 协议和 11 个工具清单
+npm run smoke            # MCP 协议和 12 个工具清单
 npm audit --omit=dev     # 生产依赖漏洞检查
 ```
 

@@ -34,12 +34,40 @@ test("normalizers retain read-relevant fields", () => {
     id: "SWE-2",
     title: "Compute target",
     status: { id: "approved" },
+    previousStatus: { id: "in_review" },
+    priority: { id: "80.0" },
+    severity: { id: "major" },
+    resolution: { id: "done" },
     description: { type: "text/html", content: "<p>Compute target.</p>" },
+    author: { id: "author1", name: "需求作者", "@_uri": "subterra:user:author1" },
+    assignee: { User: [{ id: "reviewer1", name: "评审员" }] },
+    comments: {
+      Comment: [{
+        id: "comment-1",
+        title: "评审意见",
+        text: { type: "text/html", content: "<p>请补充边界条件。</p>" },
+        created: "2026-08-28T08:00:00Z",
+        resolved: "false",
+        author: { id: "reviewer1", name: "评审员" },
+        tags: { EnumOptionId: [{ id: "review" }] }
+      }]
+    },
+    approvals: { Approval: [{ status: { id: "waiting" }, user: { id: "approver1", name: "批准人" } }] },
+    attachments: { Attachment: [{ id: "att-1", fileName: "evidence.pdf", length: "1024" }] },
     linkedWorkItems: { role: { id: "verifies" }, workItemURI: "subterra:data-service:objects:/default/SWE-3" },
     "@_unresolvable": "false"
   });
   assert.equal(item.status, "approved");
   assert.equal(item.description, "<p>Compute target.</p>");
+  assert.equal(item.previous_status, "in_review");
+  assert.equal(item.priority, "80.0");
+  assert.equal(item.author?.name, "需求作者");
+  assert.equal(item.assignees[0]?.name, "评审员");
+  assert.equal(item.comments[0]?.text, "<p>请补充边界条件。</p>");
+  assert.equal(item.comments[0]?.tags[0], "review");
+  assert.equal(item.approvals[0]?.status, "waiting");
+  assert.equal(item.attachments[0]?.file_name, "evidence.pdf");
+  assert.equal(item.attachments[0]?.length, 1024);
   assert.equal(item.linked_work_items[0]?.role, "verifies");
   assert.equal(item.unresolvable, false);
 
@@ -52,6 +80,43 @@ test("normalizers retain read-relevant fields", () => {
   assert.equal(document.module_location, "Requirements/Software Requirements");
   assert.equal(document.uri, "subterra:data-service:objects:/default/doc");
   assert.equal(document.title, "Software Requirement Specification（软件需求）");
+});
+
+test("listWorkItemWorkflowActions returns available and unavailable transitions", async () => {
+  const requests: string[] = [];
+  const responses = [
+    new Response('<Envelope><Header><sessionID xmlns="http://ws.polarion.com/session">12345</sessionID></Header><Body><logInResponse/></Body></Envelope>', { status: 200 }),
+    new Response('<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:wi"><id>SWE-9</id><status><id>draft</id></status></getWorkItemByIdReturn></getWorkItemByIdResponse>', { status: 200 }),
+    new Response('<getAvailableActionsResponse><getAvailableActionsReturn><actionId>1</actionId><actionName>提交评审</actionName><nativeActionId>submit</nativeActionId><targetStatus><id>in_review</id></targetStatus><requiredFeatures><string>description</string></requiredFeatures></getAvailableActionsReturn></getAvailableActionsResponse>', { status: 200 }),
+    new Response('<getUnavailableActionsResponse><getUnavailableActionsReturn><actionId>2</actionId><actionName>发布</actionName><targetStatus><id>released</id></targetStatus><unavailabilityMessage>缺少审批</unavailabilityMessage></getUnavailableActionsReturn></getUnavailableActionsResponse>', { status: 200 })
+  ];
+  const fakeFetch: typeof fetch = async (_input, init) => {
+    requests.push(String(init?.body ?? ""));
+    const next = responses.shift();
+    if (!next) throw new Error("No fake response available.");
+    return next;
+  };
+  const client = new PolarionSoapClient(
+    {
+      baseUrl: "https://polarion.example/polarion",
+      projectId: "PROJECT",
+      defaultDocumentLocation: "Design/SWR",
+      authMode: "password",
+      username: "reader",
+      password: "secret",
+      timeoutMs: 5000
+    },
+    fakeFetch
+  );
+
+  const result = await client.listWorkItemWorkflowActions("PROJECT", "SWE-9");
+  assert.equal(result.current_status, "draft");
+  assert.equal(result.available[0]?.native_action_id, "submit");
+  assert.equal(result.available[0]?.target_status, "in_review");
+  assert.equal(result.available[0]?.required_features[0], "description");
+  assert.equal(result.unavailable[0]?.unavailability_message, "缺少审批");
+  assert.match(requests[2] ?? "", /<svc:getAvailableActions>/);
+  assert.match(requests[3] ?? "", /<svc:getUnavailableActions>/);
 });
 
 test("client carries the Polarion SOAP session into read calls", async () => {

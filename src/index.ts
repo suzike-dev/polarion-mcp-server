@@ -15,7 +15,8 @@ import {
   statusMarkdown,
   textResult,
   workItemMarkdown,
-  workItemsMarkdown
+  workItemsMarkdown,
+  workflowActionsMarkdown
 } from "./format.js";
 import { PolarionSoapClient } from "./soap.js";
 import type { PaginatedWorkItems, ResponseFormat } from "./types.js";
@@ -176,7 +177,7 @@ export function createServer(): McpServer {
     {
       title: "读取 Polarion 工作项",
       description:
-        "当用户已知一个工作项 ID，并要查看其标题、描述、状态、字段或追踪关系时使用；若要按条件查找多个工作项，应使用 polarion_query_work_items。",
+        "当用户已知一个工作项 ID，并要查看其标题、描述、状态、负责人、评论、审批、附件元数据、自定义字段或追踪关系时使用；若要按条件查找多个工作项，应使用 polarion_query_work_items。",
       inputSchema: z
         .object({
           work_item_id: z
@@ -208,6 +209,44 @@ export function createServer(): McpServer {
         };
       } catch (error: unknown) {
         return errorResult("工作项读取", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_list_work_item_actions",
+    {
+      title: "查看 Polarion 工作项可用流程动作",
+      description:
+        "当用户要判断某个工作项当前可以执行哪些审批、发布、退回或其他状态流转，以及动作不可用的原因时使用；该工具只读，不会执行任何流程动作。",
+      inputSchema: z
+        .object({
+          work_item_id: workItemIdSchema,
+          project_id: projectIdSchema,
+          polarion_url: polarionUrlSchema,
+          response_format: responseFormatSchema
+        })
+        .strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ work_item_id, project_id, polarion_url, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, {
+          projectId: project_id,
+          polarionUrl: polarion_url
+        });
+        const actions = await client.listWorkItemWorkflowActions(context.projectId, work_item_id);
+        return {
+          content: [
+            {
+              type: "text",
+              text: textResult(actions, workflowActionsMarkdown(actions), response_format as ResponseFormat)
+            }
+          ],
+          structuredContent: actions
+        };
+      } catch (error: unknown) {
+        return errorResult("工作流动作读取", error);
       }
     }
   );

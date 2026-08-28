@@ -13,7 +13,7 @@ const transport = new StdioClientTransport({
     POLARION_WRITES_ENABLED: "false"
   }
 });
-const client = new Client({ name: "polarion-mcp-smoke-test", version: "0.3.1" });
+const client = new Client({ name: "polarion-mcp-smoke-test", version: "0.4.0" });
 
 function schemaProperties(tool: unknown): Record<string, unknown> {
   if (!tool || typeof tool !== "object") return {};
@@ -35,6 +35,7 @@ try {
     "polarion_get_work_item",
     "polarion_list_document_requirements",
     "polarion_list_link_roles",
+    "polarion_list_work_item_actions",
     "polarion_query_work_items",
     "polarion_remove_work_item_link",
     "polarion_status",

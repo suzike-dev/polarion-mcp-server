@@ -44,7 +44,7 @@ const transport = new StdioClientTransport({
   ],
   env: childEnv
 });
-const client = new Client({ name: "polarion-secure-integration-test", version: "0.3.1" });
+const client = new Client({ name: "polarion-secure-integration-test", version: "0.4.0" });
 
 try {
   await client.connect(transport);
@@ -164,11 +164,24 @@ try {
         }
       })
     );
+    const workflowActions = structured(
+      await client.callTool({
+        name: "polarion_list_work_item_actions",
+        arguments: { project_id: projectId, work_item_id: workItemId, response_format: "json" }
+      })
+    );
     workItemSummary = {
       id_matches: item.id === workItemId,
       title_present: typeof item.title === "string",
+      assignee_count: Array.isArray(item.assignees) ? item.assignees.length : 0,
+      comment_count: Array.isArray(item.comments) ? item.comments.length : 0,
+      approval_count: Array.isArray(item.approvals) ? item.approvals.length : 0,
+      attachment_count: Array.isArray(item.attachments) ? item.attachments.length : 0,
+      custom_field_count: Array.isArray(item.custom_fields) ? item.custom_fields.length : 0,
       query_total: query.total,
-      query_count: query.count
+      query_count: query.count,
+      available_action_count: Array.isArray(workflowActions.available) ? workflowActions.available.length : 0,
+      unavailable_action_count: Array.isArray(workflowActions.unavailable) ? workflowActions.unavailable.length : 0
     };
   }
 

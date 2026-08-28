@@ -48,11 +48,69 @@ export interface PolarionCustomField {
   value: unknown;
 }
 
+export interface PolarionUserSummary {
+  id?: string | undefined;
+  name?: string | undefined;
+  uri?: string | undefined;
+}
+
+export interface PolarionComment {
+  id?: string | undefined;
+  title?: string | undefined;
+  text?: string | undefined;
+  text_type?: string | undefined;
+  created?: string | undefined;
+  resolved?: boolean | undefined;
+  author?: PolarionUserSummary | undefined;
+  parent_comment_uri?: string | undefined;
+  child_comment_uris: string[];
+  tags: string[];
+  uri?: string | undefined;
+}
+
+export interface PolarionApproval {
+  status?: string | undefined;
+  user?: PolarionUserSummary | undefined;
+}
+
+export interface PolarionAttachment {
+  id?: string | undefined;
+  title?: string | undefined;
+  file_name?: string | undefined;
+  length?: number | undefined;
+  updated?: string | undefined;
+  author?: PolarionUserSummary | undefined;
+  uri?: string | undefined;
+}
+
+export interface PolarionWorkflowAction {
+  action_id?: number | undefined;
+  action_name?: string | undefined;
+  native_action_id?: string | undefined;
+  target_status?: string | undefined;
+  required_features: string[];
+  suggested_features: string[];
+  cleaned_features: string[];
+  unavailability_message?: string | undefined;
+}
+
+export interface WorkItemWorkflowActions {
+  project_id: string;
+  work_item_id: string;
+  current_status?: string | undefined;
+  available: PolarionWorkflowAction[];
+  unavailable: PolarionWorkflowAction[];
+}
+
 export interface PolarionWorkItem {
   id?: string | undefined;
   title?: string | undefined;
   type?: string | undefined;
   status?: string | undefined;
+  previous_status?: string | undefined;
+  priority?: string | undefined;
+  severity?: string | undefined;
+  resolution?: string | undefined;
   description?: string | undefined;
   description_type?: string | undefined;
   outline_number?: string | undefined;
@@ -61,6 +119,12 @@ export interface PolarionWorkItem {
   uri?: string | undefined;
   created?: string | undefined;
   updated?: string | undefined;
+  due_date?: string | undefined;
+  author?: PolarionUserSummary | undefined;
+  assignees: PolarionUserSummary[];
+  comments: PolarionComment[];
+  approvals: PolarionApproval[];
+  attachments: PolarionAttachment[];
   unresolvable?: boolean | undefined;
   linked_work_items: PolarionLink[];
   custom_fields: PolarionCustomField[];
