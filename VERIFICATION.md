@@ -1,7 +1,17 @@
 # 发布验证记录
 
-版本：1.1.0
+版本：1.2.0
 日期：2026-08-28
+
+## v1.2.0 声明式追踪同步闭环
+
+- TypeScript 严格编译通过；44/44 单元与契约测试通过；27 个 MCP 工具的名称、Schema、annotations 和“当……时使用”触发场景通过 smoke 验证。
+- 同步算法覆盖：只删除显式 URL 前缀与角色范围内记录；非托管角色冲突不覆盖；摘要对输入顺序稳定，并随当前远端状态变化。
+- MATLAB R2025b MCP 实际调用 Code Analyzer、Requirements Toolbox 和 Simulink Test；隔离需求 `SPE-TEMP-1` 建立 1 条模型 `Implement` 与 1 条测试 `Verify`，导出 2 条导航清单。
+- Simulink Agentic Toolkit 实际执行 `model_overview` 与 `model_read`，均读取隔离 `trace_model.slx`；测试退出后整个系统临时目录删除。
+- 真实 Polarion 强制只读进程验证 15 类写工具均在网络写入前拒绝，包含 `polarion_sync_simulink_trace`。
+- 最终代码复测使用真实隔离项 `SPE-1041`、`SPE-1042`，完成声明式新增、清空和独立回读；测试删除两项后，再次独立读取均为 `unresolvable=true`、`live_object=false`。
+- 负责人、审批和批量工作流执行仍为 partial：目标项目临时项没有允许负责人或审批样本，流程被负责人/解决结果必填规则拒绝；既有 PRO 内容未修改。
 
 ## v1.1.0 ReqIF—模型—测试追踪闭环
 
@@ -24,9 +34,9 @@
 ## 自动化验证
 
 - TypeScript 严格编译：通过。
-- 单元及 SOAP 契约测试：39/39 通过。
-- MCP stdio 工具发现：25 个工具名称、Schema、副作用标注和触发场景 description 符合预期。
-- 25 个 description 均包含“当……时使用”的可判定触发语义，并明确容易混淆工具之间的选型边界。
+- 单元及 SOAP 契约测试：44/44 通过。
+- MCP stdio 工具发现：27 个工具名称、Schema、副作用标注和触发场景 description 符合预期。
+- 27 个 description 均包含“当……时使用”的可判定触发语义，并明确容易混淆工具之间的选型边界。
 - 评论新增契约：确认发送 `addComment`，富文本类型、标题和正文符合目标 WSDL，并按返回 URI 回读验证。
 - 评论状态契约：确认发送 `setResolvedComment`，再调用 `isResolvedComment` 独立验证最终状态。
 - 评论并发保护：工作项时间戳不一致时，在网络变更前拒绝新增或修改评论状态。

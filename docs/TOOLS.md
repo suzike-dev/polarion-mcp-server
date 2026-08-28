@@ -156,6 +156,14 @@ Confirmation must be `DELETE:<projectId>:<workItemId>`. A returned tombstone wit
 
 摘要对项目、add/remove 操作、排序后的完整映射清单做 SHA-256，确认格式为 `BATCH_SIMULINK_TRACE:<projectId>:<operation>:<count>:<digest>`。这可以防止用户审核后清单被替换、重排造成误确认或目标发生漂移。
 
+## `polarion_sync_simulink_trace`
+
+当用户把需求—模型—测试的完整期望清单作为权威输入，需要查看 Polarion 当前超链接与清单之间的增量差异，或经人工确认后把限定范围同步到期望状态时使用。`scope_work_item_ids` 限定工作项，`managed_url_prefixes` 和 `managed_roles` 共同限定本工具有权管理的超链接；期望清单中的每条记录必须同时落在三个边界内。
+
+`execute=false` 返回新增、删除、角色变化、无变化和冲突，并生成绑定完整期望状态、当前远端状态和管理边界的摘要。`execute=true` 需要原样提供 `expected_digest` 和 `SYNC_SIMULINK_TRACE:<projectId>:<digest>`。如果远端在预检后变化，摘要校验会在写入前失败；同一 URL 使用非托管角色时只报告冲突，不自动覆盖。执行中断时会按操作日志尝试补偿回滚，完成后再次独立回读。
+
+`matlab/polarionExportTraceManifest.m` 使用 `slreq.getExternalURL` 从 Requirements Toolbox 的 `Implement` 和 `Verify` 链接导出与该工具 schema 对齐的清单，同时保留源标签作为人审证据。
+
 ## Error classes
 
 - Configuration: missing base URL, credentials, project, or document location.

@@ -46,6 +46,8 @@
 | 正式 `TMS_SenCorr.slx` 只读打开 | N/A | Simulink Agentic Toolkit | 读取 123 个容器、116 输入/88 输出；未保存模型 | Complete |
 | 正式项目 Polarion ReqIF 引用需求导入 | 官方产品能力已确认 | N/A | 未取得正式项目 ReqIF/ReqIFZ 工件 | Conditional |
 | `polarion_batch_simulink_trace` | Yes | Yes | `SPE-1037` 完成摘要预检、新增/解除和回读 | Complete |
+| `polarion_sync_simulink_trace` | Yes | Yes | 最终代码复测由 `SPE-1041` 完成清单预检、新增/清空、状态摘要与独立回读 | Complete |
+| `polarionExportTraceManifest` | MATLAB/Requirements Toolbox | MATLAB MCP + Simulink Agentic Toolkit | 隔离需求、模型块和测试用例导出 2 条导航关系；模型 overview/read 成功 | Complete |
 | Polarion 模板 ReqIF 导出/引用导入 | MATLAB/Requirements Toolbox | MATLAB MCP | 隔离 ReqIF 导出后成功导入 1 条引用需求 | Complete |
 | 模型元素 `Implement` 链接 | MATLAB/Requirements Toolbox | Simulink Agentic Toolkit | 隔离模型块建立并审计到 1 条实现链接 | Complete |
 | Simulink Test `Verify` 链接 | MATLAB/Simulink Test | MATLAB MCP | 隔离 Test Manager 用例建立并审计到 1 条验证链接 | Complete |

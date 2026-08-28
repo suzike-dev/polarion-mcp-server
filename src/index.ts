@@ -20,7 +20,7 @@ import {
 } from "./format.js";
 import { PolarionSoapClient } from "./soap.js";
 import type { PaginatedWorkItems, ResponseFormat } from "./types.js";
-import { normalizeTraceEntries, traceBatchDigest } from "./trace.js";
+import { normalizeTraceEntries, reconcileTraceEntries, traceBatchDigest, traceSyncDigest } from "./trace.js";
 
 const config = loadConfig();
 const client = new PolarionSoapClient(config);
@@ -1156,6 +1156,113 @@ export function createServer(): McpServer {
         const data = { project_id: context.projectId, operation, execute: true, digest, count: results.length, verified: results.every((entry) => entry.verified === true), results };
         return { content: [{ type: "text", text: textResult(data, `Simulink 批量追踪已处理 ${results.length} 项，${data.verified ? "全部回读通过" : "存在回读不一致"}。`, response_format as ResponseFormat) }], structuredContent: data };
       } catch (error: unknown) { return errorResult("Simulink 批量追踪", error); }
+    }
+  );
+
+  server.registerTool(
+    "polarion_sync_simulink_trace",
+    {
+      title: "声明式同步 Simulink 追踪",
+      description: "当用户已有完整的需求—模型—测试期望清单，要审计 Polarion 当前超链接与清单的增量差异，或经确认后只在限定工作项、URL 前缀和角色范围内同步时使用；预检后状态漂移会导致摘要失配并拒绝写入。",
+      inputSchema: z.object({
+        scope_work_item_ids: z.array(workItemIdSchema).min(1).max(100),
+        desired_entries: z.array(z.object({ work_item_id: workItemIdSchema, url: z.string().regex(/^(https?:\/\/|matlab:)/).max(4000), role: z.string().min(1).max(100) }).strict()).max(200),
+        managed_url_prefixes: z.array(z.string().regex(/^(https?:\/\/[^/]+\/|matlab:)/).max(1000)).min(1).max(10),
+        managed_roles: z.array(z.string().min(1).max(100)).min(1).max(10),
+        execute: z.boolean().default(false),
+        expected_digest: z.string().regex(/^[a-f0-9]{16}$/).optional(),
+        confirmation: z.string().max(500).optional(),
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: updateAnnotations
+    },
+    async ({ scope_work_item_ids, desired_entries, managed_url_prefixes, managed_roles, execute, expected_digest, confirmation, project_id, polarion_url, response_format }) => {
+      try {
+        const scopeIds = [...new Set(scope_work_item_ids)].sort();
+        const desired = normalizeTraceEntries(desired_entries);
+        const prefixes = [...new Set(managed_url_prefixes)].sort();
+        const roles = [...new Set(managed_roles)].sort();
+        const scopeSet = new Set(scopeIds);
+        const roleSet = new Set(roles);
+        if (desired.some((entry) => !scopeSet.has(entry.work_item_id))) throw new Error("Every desired entry must belong to scope_work_item_ids.");
+        if (desired.some((entry) => !roleSet.has(entry.role))) throw new Error("Every desired entry role must belong to managed_roles.");
+        if (desired.some((entry) => !prefixes.some((prefix) => entry.url.startsWith(prefix)))) throw new Error("Every desired entry URL must match managed_url_prefixes.");
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url, requireExplicit: execute });
+        if (execute) {
+          if (!expected_digest) throw new Error("expected_digest is required when execute=true.");
+          requireWriteConfirmation(confirmation ?? "", `SYNC_SIMULINK_TRACE:${context.projectId}:${expected_digest}`);
+          requireWriteAccess(config, context.projectId);
+        }
+        const readCurrent = async () => {
+          const entries: Array<{ work_item_id: string; url: string; role: string }> = [];
+          for (const id of scopeIds) {
+            const item = await client.getWorkItem(context.projectId, id);
+            if (item.unresolvable === true || item.id !== id) throw new Error(`Work item ${id} is not resolvable in project ${context.projectId}.`);
+            for (const hyperlink of item.hyperlinks) {
+              if (!hyperlink.uri) continue;
+              entries.push({ work_item_id: id, url: hyperlink.uri, role: hyperlink.role ?? "" });
+            }
+          }
+          return entries;
+        };
+        const current = await readCurrent();
+        const reconciliation = reconcileTraceEntries(desired, current, prefixes, roles);
+        const digest = traceSyncDigest(context.projectId, scopeIds, desired, current, prefixes, roles);
+        const confirmationRequired = `SYNC_SIMULINK_TRACE:${context.projectId}:${digest}`;
+        const ready = reconciliation.conflicts.length === 0;
+        if (!execute) {
+          const data = { project_id: context.projectId, execute: false, digest, confirmation_required: confirmationRequired, ready, scope_count: scopeIds.length, ...reconciliation };
+          return { content: [{ type: "text", text: textResult(data, `Simulink 声明式同步预检：新增 ${reconciliation.additions.length}，删除 ${reconciliation.removals.length}，角色变更 ${reconciliation.role_changes.length}，冲突 ${reconciliation.conflicts.length}；确认摘要 ${digest}。`, response_format as ResponseFormat) }], structuredContent: data };
+        }
+        if (digest !== expected_digest) throw new Error(`Trace state changed after preflight. Expected digest ${expected_digest}, current digest ${digest}. No hyperlink mutation was executed.`);
+        if (!ready) throw new Error(`Trace reconciliation has ${reconciliation.conflicts.length} unmanaged conflicts. No hyperlink mutation was executed.`);
+
+        const removed: typeof reconciliation.removals = [];
+        const added: typeof reconciliation.additions = [];
+        const rollbackChanges = async () => {
+          const rollbackErrors: string[] = [];
+          for (const entry of [...added].reverse()) {
+            try { await client.manageHyperlink({ projectId: context.projectId, workItemId: entry.work_item_id, operation: "remove", url: entry.url, role: entry.role }); }
+            catch (rollbackError: unknown) { rollbackErrors.push(rollbackError instanceof Error ? rollbackError.message : String(rollbackError)); }
+          }
+          for (const entry of [...removed].reverse()) {
+            try { await client.manageHyperlink({ projectId: context.projectId, workItemId: entry.work_item_id, operation: "add", url: entry.url, role: entry.role }); }
+            catch (rollbackError: unknown) { rollbackErrors.push(rollbackError instanceof Error ? rollbackError.message : String(rollbackError)); }
+          }
+          return rollbackErrors;
+        };
+        try {
+          for (const entry of reconciliation.removals) {
+            await client.manageHyperlink({ projectId: context.projectId, workItemId: entry.work_item_id, operation: "remove", url: entry.url, role: entry.role });
+            removed.push(entry);
+          }
+          for (const entry of reconciliation.additions) {
+            await client.manageHyperlink({ projectId: context.projectId, workItemId: entry.work_item_id, operation: "add", url: entry.url, role: entry.role });
+            added.push(entry);
+          }
+        } catch (mutationError: unknown) {
+          const rollbackErrors = await rollbackChanges();
+          const message = mutationError instanceof Error ? mutationError.message : String(mutationError);
+          throw new Error(`Trace synchronization failed: ${message}. Rollback ${rollbackErrors.length === 0 ? "completed" : `had ${rollbackErrors.length} error(s): ${rollbackErrors.join(" | ")}`}.`);
+        }
+
+        let finalReconciliation;
+        let verified = false;
+        try {
+          const finalCurrent = await readCurrent();
+          finalReconciliation = reconcileTraceEntries(desired, finalCurrent, prefixes, roles);
+          verified = finalReconciliation.additions.length === 0 && finalReconciliation.removals.length === 0 && finalReconciliation.conflicts.length === 0;
+          if (!verified) throw new Error("independent readback did not match the desired manifest");
+        } catch (verificationError: unknown) {
+          const rollbackErrors = await rollbackChanges();
+          const message = verificationError instanceof Error ? verificationError.message : String(verificationError);
+          throw new Error(`Trace synchronization verification failed: ${message}. Rollback ${rollbackErrors.length === 0 ? "completed" : `had ${rollbackErrors.length} error(s): ${rollbackErrors.join(" | ")}`}.`);
+        }
+        const data = { project_id: context.projectId, execute: true, digest, scope_count: scopeIds.length, removed_count: removed.length, added_count: added.length, verified, final_reconciliation: finalReconciliation };
+        return { content: [{ type: "text", text: textResult(data, `Simulink 声明式同步完成：新增 ${added.length}，删除 ${removed.length}，独立回读一致。`, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) { return errorResult("Simulink 声明式同步", error); }
     }
   );
 

@@ -1,11 +1,12 @@
 # Polarion 与 Simulink 追踪
 
-本项目提供两层能力：
+本项目提供五层能力：
 
 1. `matlab/polarionLinkSimulink.m` 在 Simulink 侧建立指向 Polarion 工作项的直接链接，并把追踪数据外置保存到 `.slmx`，不改写正式 `.slx`。
 2. `polarion_manage_simulink_trace` 在 Polarion 工作项侧增加或移除 Simulink/测试对象的可导航 URL，并执行独立回读。
 3. `polarion_batch_simulink_trace` 对最多 100 条映射做完整预检、摘要绑定确认和批量回读。
 4. `polarionImportReqIF`、`polarionLinkRequirementArtifacts`、`polarionAuditTraceability` 和 `polarionGenerateTraceabilityMatrix` 提供语义化需求—模型—测试闭环。
+5. `polarionExportTraceManifest` 从真实 Requirements Toolbox 链接源导出期望清单，`polarion_sync_simulink_trace` 对远端当前状态做声明式增量同步。
 
 推荐追踪闭环：需求工作项 → 模型元素（Implement）→ 测试（Verify）→ 证据附件。正式批量关联前，先生成映射清单并由人工审核。对于需要 Requirements Toolbox 覆盖率、实现状态和验证状态分析的项目，优先把 Polarion ReqIF/ReqIFZ 导入为“可从外部源更新”的引用需求；直接 URL 链接主要解决点击导航，不等价于完整的 Requirements Toolbox 语义追踪。
 
@@ -19,13 +20,21 @@ linkResult = polarionLinkRequirementArtifacts( ...
 audit = polarionAuditTraceability(importResult.reqSetFile);
 polarionGenerateTraceabilityMatrix(importResult.reqSetFile, ...
     ["TMS_SenCorr.slx"; "TMS_SenCorr_Tests.mldatx"]);
+manifest = polarionExportTraceManifest(importResult.reqSetFile, ...
+    "BE14_trace_manifest.json", ProjectId="MY_PROJECT");
 ```
 
 导入默认 `AsReference=true`，Polarion 继续作为需求权威源。模型链接使用 `Implement`，Simulink Test 使用 `Verify`，因此能进入 Requirements Toolbox 的实现与验证状态统计。
+
+## 声明式同步
+
+先把 `manifest.scope_work_item_ids`、`manifest.desired_entries`、`manifest.managed_url_prefixes` 和 `manifest.managed_roles` 交给 `polarion_sync_simulink_trace`，并保持 `execute=false`。预检会返回精确差异和 `confirmation_required`。人工确认范围、删除项和冲突后，再以同一清单、返回的 `digest` 和确认值执行。
+
+同步不会扫描或修改范围外工作项，也不会删除 URL 前缀或角色不匹配的超链接。同一 URL 若已使用非托管角色，会作为冲突返回。摘要绑定预检时的远端状态，因此预检后有人修改链接时，执行会停止并要求重新预检。
 
 ## 使用边界
 
 - 模型侧默认写入外部 `.slmx`；正式模型未获授权时只在隔离副本验证。
 - Polarion 侧写入必须通过项目白名单和精确确认字符串。
-- 反向链接 URL 可能依赖 MATLAB 本机 HTTP 服务和端口；跨机器长期可用时，应采用团队统一的模型仓库链接或官方 Polarion Connector for Simulink。
+- `slreq.getExternalURL` 在当前 R2025b 环境返回本机 MATLAB HTTP 导航服务 URL；导出器把完整 `协议 + 主机 + 端口 + /matlab/` 作为建议托管前缀，避免仅使用 `http:` 造成范围过宽。跨机器长期可用时，应采用团队统一导航服务、模型仓库链接或官方 Polarion Connector for Simulink。
 - 当前目标 Polarion SOAP 服务可维护 Hyperlink；REST 不可用时仍可完成该链路。

@@ -45,7 +45,7 @@ const transport = new StdioClientTransport({
   ],
   env: childEnv
 });
-const client = new Client({ name: "polarion-secure-integration-test", version: "1.1.0" });
+const client = new Client({ name: "polarion-secure-integration-test", version: "1.2.0" });
 
 try {
   await client.connect(transport);
@@ -125,6 +125,10 @@ try {
       {
         name: "polarion_batch_simulink_trace",
         arguments: { project_id: projectId, operation: "add", entries: [traceEntry], execute: true, confirmation: `BATCH_SIMULINK_TRACE:${projectId}:add:1:${traceDigest}` }
+      },
+      {
+        name: "polarion_sync_simulink_trace",
+        arguments: { project_id: projectId, scope_work_item_ids: [dummyId], desired_entries: [traceEntry], managed_url_prefixes: ["https://example.invalid/"], managed_roles: ["implements"], execute: true, expected_digest: "0123456789abcdef", confirmation: `SYNC_SIMULINK_TRACE:${projectId}:0123456789abcdef` }
       }
     ] as const;
     guardedWritesRejected = {};

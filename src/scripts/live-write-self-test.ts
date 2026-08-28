@@ -59,7 +59,7 @@ function newClient(): { client: Client; transport: StdioClientTransport } {
     env: childEnv
   });
   return {
-    client: new Client({ name: "polarion-live-write-self-test", version: "1.1.0" }),
+    client: new Client({ name: "polarion-live-write-self-test", version: "1.2.0" }),
     transport
   };
 }
@@ -302,6 +302,42 @@ try {
     if (result.verified !== true) throw new Error(`Simulink trace ${operation} readback verification failed.`);
   }
 
+  for (const desiredEntries of [
+    [{ work_item_id: workItemId, url: simulinkUrl, role: "implements" }],
+    []
+  ]) {
+    const preview = structured(await connection.client.callTool({
+      name: "polarion_sync_simulink_trace",
+      arguments: {
+        project_id: projectId,
+        scope_work_item_ids: [workItemId],
+        desired_entries: desiredEntries,
+        managed_url_prefixes: ["https://example.invalid/simulink/isolated/"],
+        managed_roles: ["implements"],
+        execute: false,
+        response_format: "json"
+      }
+    }));
+    if (preview.ready !== true || typeof preview.digest !== "string" || typeof preview.confirmation_required !== "string") {
+      throw new Error("Simulink declarative sync preflight failed.");
+    }
+    const result = structured(await connection.client.callTool({
+      name: "polarion_sync_simulink_trace",
+      arguments: {
+        project_id: projectId,
+        scope_work_item_ids: [workItemId],
+        desired_entries: desiredEntries,
+        managed_url_prefixes: ["https://example.invalid/simulink/isolated/"],
+        managed_roles: ["implements"],
+        execute: true,
+        expected_digest: preview.digest,
+        confirmation: preview.confirmation_required,
+        response_format: "json"
+      }
+    }));
+    if (result.verified !== true) throw new Error("Simulink declarative sync readback verification failed.");
+  }
+
   const history = structured(await connection.client.callTool({
     name: "polarion_get_work_item_history",
     arguments: { project_id: projectId, work_item_id: workItemId, response_format: "json" }
@@ -389,6 +425,7 @@ try {
         approval_live_verification: "partial_no_approval_capable_temp_item",
         attachment_created_updated_and_deleted: true,
         simulink_trace_added_and_removed: true,
+        simulink_trace_declarative_sync: true,
         history_verified: true,
         workflow_action_id: workflowActionId,
         workflow_target_status: workflowTargetStatus,
