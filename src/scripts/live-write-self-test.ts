@@ -59,7 +59,7 @@ function newClient(): { client: Client; transport: StdioClientTransport } {
     env: childEnv
   });
   return {
-    client: new Client({ name: "polarion-live-write-self-test", version: "1.2.0" }),
+    client: new Client({ name: "polarion-live-write-self-test", version: "1.2.1" }),
     transport
   };
 }
@@ -78,7 +78,8 @@ async function getExists(client: Client, id: string): Promise<boolean> {
     name: "polarion_get_work_item",
     arguments: { project_id: projectId, work_item_id: id, response_format: "json" }
   });
-  if (result.isError || !isRecord(result.structuredContent)) return false;
+  if (result.isError) throw new Error(`Temporary work item readback failed for ${id}: ${resultText(result)}`);
+  if (!isRecord(result.structuredContent)) throw new Error(`Temporary work item readback for ${id} returned no structured result.`);
   return result.structuredContent.unresolvable !== true && result.structuredContent.id === id;
 }
 
@@ -92,7 +93,9 @@ async function deleteTemporary(client: Client, id: string): Promise<void> {
       response_format: "json"
     }
   });
-  if (result.isError) throw new Error(`Temporary work item cleanup failed: ${resultText(result)}`);
+  if (result.isError || !isRecord(result.structuredContent) || result.structuredContent.verified !== true) {
+    throw new Error(`Temporary work item cleanup failed or was not verified: ${resultText(result)}`);
+  }
 }
 
 async function reconnect(): Promise<void> {
@@ -376,7 +379,8 @@ try {
         work_item_ids: [targetWorkItemId],
         action_id: candidateId,
         execute: true,
-        confirmation: `BATCH_WORKFLOW:${projectId}:${candidateId}:1`,
+        expected_digest: preflight.digest,
+        confirmation: preflight.confirmation_required,
         response_format: "json"
       }
     });
@@ -442,22 +446,35 @@ try {
   const cleanupIds = [targetWorkItemId, workItemId].filter(
     (id): id is string => typeof id === "string" && !deletedIds.has(id)
   );
-  if (cleanupIds.length > 0) {
+  const cleanupErrors: string[] = [];
+  if (!connected) {
     try {
-      if (!connected) {
-        connection = newClient();
-        await connection.client.connect(connection.transport);
-        connected = true;
-      }
-      for (const id of cleanupIds) await deleteTemporary(connection.client, id);
+      connection = newClient();
+      await connection.client.connect(connection.transport);
+      connected = true;
     } catch (cleanupError: unknown) {
-      throw new Error(
-        `${error instanceof Error ? error.message : String(error)} Cleanup failed for ${cleanupIds.join(", ")}: ${
-          cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
-        }`
-      );
+      cleanupErrors.push(`reconnect: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
     }
   }
+  if (connected) {
+    for (const id of cleanupIds) {
+      try { await deleteTemporary(connection.client, id); }
+      catch (cleanupError: unknown) { cleanupErrors.push(`${id}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`); }
+    }
+    try { await reconnect(); }
+    catch (cleanupError: unknown) { cleanupErrors.push(`independent reconnect: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`); }
+    if (connected) {
+      for (const id of cleanupIds) {
+        try {
+          if (await getExists(connection.client, id)) cleanupErrors.push(`${id}: still exists after cleanup`);
+        } catch (cleanupError: unknown) {
+          cleanupErrors.push(`${id} readback: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
+        }
+      }
+    }
+  }
+  const originalMessage = error instanceof Error ? error.message : String(error);
+  if (cleanupErrors.length > 0) throw new Error(`${originalMessage} Cleanup verification failed: ${cleanupErrors.join(" | ")}`);
   throw error;
 } finally {
   if (connected) await connection.client.close();

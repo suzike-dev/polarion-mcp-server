@@ -45,7 +45,7 @@ const transport = new StdioClientTransport({
   ],
   env: childEnv
 });
-const client = new Client({ name: "polarion-secure-integration-test", version: "1.2.0" });
+const client = new Client({ name: "polarion-secure-integration-test", version: "1.2.1" });
 
 try {
   await client.connect(transport);
@@ -67,7 +67,7 @@ try {
   if (projectId) {
     const dummyId = "MCP-NOT-A-REAL-WI";
     const targetId = "MCP-NOT-A-REAL-TARGET";
-    const traceEntry = { work_item_id: dummyId, url: "https://example.invalid/model", role: "implements" };
+    const traceEntry = { work_item_id: dummyId, url: "https://example.invalid/model/item", role: "implements" };
     const traceDigest = createHash("sha256").update(JSON.stringify({ project_id: projectId, operation: "add", entries: [traceEntry] })).digest("hex").slice(0, 16);
     const mutations = [
       {
@@ -120,7 +120,7 @@ try {
       },
       {
         name: "polarion_batch_workflow",
-        arguments: { project_id: projectId, work_item_ids: [dummyId], action_id: 1, execute: true, confirmation: `BATCH_WORKFLOW:${projectId}:1:1` }
+        arguments: { project_id: projectId, work_item_ids: [dummyId], action_id: 1, execute: true, expected_digest: "0123456789abcdef", confirmation: `BATCH_WORKFLOW:${projectId}:1:1:0123456789abcdef` }
       },
       {
         name: "polarion_batch_simulink_trace",
@@ -128,7 +128,7 @@ try {
       },
       {
         name: "polarion_sync_simulink_trace",
-        arguments: { project_id: projectId, scope_work_item_ids: [dummyId], desired_entries: [traceEntry], managed_url_prefixes: ["https://example.invalid/"], managed_roles: ["implements"], execute: true, expected_digest: "0123456789abcdef", confirmation: `SYNC_SIMULINK_TRACE:${projectId}:0123456789abcdef` }
+        arguments: { project_id: projectId, scope_work_item_ids: [dummyId], desired_entries: [traceEntry], managed_url_prefixes: ["https://example.invalid/model/"], managed_roles: ["implements"], execute: true, expected_digest: "0123456789abcdef", confirmation: `SYNC_SIMULINK_TRACE:${projectId}:0123456789abcdef` }
       }
     ] as const;
     guardedWritesRejected = {};

@@ -20,10 +20,10 @@ end
 
 args = {'AsReference', true, 'ReqSet', char(reqSetFile), 'importLinks', options.ImportLinks};
 if strlength(options.MappingFile) > 0
-    args = [args, {'mappingFile', char(options.MappingFile)}]; %#ok<AGROW>
+    args = [args, {'mappingFile', char(options.MappingFile)}];
 end
 if strlength(options.ProfileMapping) > 0
-    args = [args, {'profile', char(options.Profile), 'profileMapping', char(options.ProfileMapping)}]; %#ok<AGROW>
+    args = [args, {'profile', char(options.Profile), 'profileMapping', char(options.ProfileMapping)}];
 end
 
 [count, reqSetPath, reqSet] = slreq.import(reqifFile, args{:});

@@ -36,5 +36,8 @@ manifest = polarionExportTraceManifest(importResult.reqSetFile, ...
 
 - 模型侧默认写入外部 `.slmx`；正式模型未获授权时只在隔离副本验证。
 - Polarion 侧写入必须通过项目白名单和精确确认字符串。
+- 已验证兼容版本为 MATLAB R2023b 与 R2025b；自动选择时优先 R2023b。其他版本属于未验证范围。
+- 本地最后一条链接删除后，导出空清单时必须显式传入 `ManagedUrlPrefixes`，确保远端清理仍处于稳定管理边界内。
+- `Verify` 只接受测试工件来源，`Implement` 只接受模型来源；来源语义不正确时导出器会拒绝生成清单。
 - `slreq.getExternalURL` 在当前 R2025b 环境返回本机 MATLAB HTTP 导航服务 URL；导出器把完整 `协议 + 主机 + 端口 + /matlab/` 作为建议托管前缀，避免仅使用 `http:` 造成范围过宽。跨机器长期可用时，应采用团队统一导航服务、模型仓库链接或官方 Polarion Connector for Simulink。
 - 当前目标 Polarion SOAP 服务可维护 Hyperlink；REST 不可用时仍可完成该链路。

@@ -1,11 +1,11 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.2.0-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.1-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
-一个开源、可安装、带写入防护的 Polarion Model Context Protocol（MCP）服务器。它通过目标 Polarion 安装自带的 SOAP Web Services 打通需求、人员、审批、附件、历史、基线、工作流和追踪关系，并提供 Polarion ↔ Simulink 外置追踪桥接能力。
+一个可安装、带写入防护的私有 Polarion Model Context Protocol（MCP）服务器。它通过目标 Polarion 安装自带的 SOAP Web Services 打通需求、人员、审批、附件、历史、基线、工作流和追踪关系，并提供 Polarion ↔ Simulink 外置追踪桥接能力。
 
 > Windows 提供一键安装和 DPAPI 凭据加密。Linux/macOS 可以使用 Node.js 与环境变量手动运行。仓库不包含任何账号、密码、token、cookie、私有服务器地址、项目 ID 或需求正文。
 
@@ -33,14 +33,16 @@
 
 ## Simulink 与测试追踪
 
-v1.2.0 已实际通过 MATLAB R2025b MCP、Requirements Toolbox、Simulink Test 和 Simulink Agentic Toolkit 验证：为隔离模型元素建立 `Implement` 链接，为隔离 Simulink Test 用例建立 `Verify` 链接，导出可供 MCP 使用的声明式清单，并用 `model_overview`、`model_read` 读取真实隔离模型。正式 `.slx` 和正式需求均未改动。
+v1.2.1 已实际通过 MATLAB R2023b 与 R2025b MCP、Requirements Toolbox、Simulink Test 和 Simulink Agentic Toolkit 双版本验证；默认优先选择 R2023b。测试为隔离模型元素建立 `Implement` 链接，为隔离 Simulink Test 用例建立 `Verify` 链接，导出可供 MCP 使用的声明式清单，并用 `model_overview`、`model_read` 读取真实隔离模型。正式 `.slx` 和正式需求均未改动。
 
 - 点击模型元素可导航到 Polarion 工作项；Polarion 侧可挂接模型/测试对象 URL。
 - 需要 Requirements Toolbox 的实现/验证覆盖率时，优先导入 Polarion ReqIF/ReqIFZ 为可更新的引用需求；URL 直链只解决导航，不替代语义化需求集。
 - 可继续把 Simulink Test 用例以 `Verify` 关系接到同一引用需求，并把报告作为附件回传。
 - `polarion_batch_simulink_trace` 最多接收 100 条映射，先回读所有工作项并生成 SHA-256 摘要；执行确认与项目、操作、数量和摘要绑定，防止预览后映射清单被替换。
 - `polarionExportTraceManifest` 使用 `slreq.getExternalURL` 从 Requirements Toolbox 的真实链接源导出模型/测试导航清单，不手工拼接模型路径。
-- `polarion_sync_simulink_trace` 将期望清单与 Polarion 当前状态对账，分类输出新增、删除、角色变更、冲突和无变化项；只管理显式工作项范围、URL 前缀和角色，摘要绑定当前状态，执行失败时尝试回滚。
+- `polarion_sync_simulink_trace` 将期望清单与 Polarion 当前状态对账，分类输出新增、删除、角色变更、冲突和无变化项；只管理显式工作项范围、URL 前缀和角色，摘要绑定当前状态。写前更新时间检查是 best-effort 预检，并非服务器端原子 CAS；Polarion 超链接 SOAP 不支持条件写，因此中断时只返回已确认日志和未知项，不自动回滚，必须重新预检并再次确认。
+- 追踪入口仅接受安全的 HTTP(S) URL；拒绝可执行的 `matlab:` URL。对于本机 MATLAB 导航服务，仅接受 Requirements Toolbox 生成的 `rmiobjnavigate`/`rmitmnavigate` 入口。
+- 清单导出会拒绝“模型块作为 Verify 来源”等语义错误；空期望清单必须显式保留 `ManagedUrlPrefixes`，以便安全清除远端最后一批托管链接。
 - 详细做法与边界见 [Polarion 与 Simulink 追踪](docs/SIMULINK-TRACEABILITY.md)。
 
 ## 工作原理
@@ -165,10 +167,10 @@ Host 从当前激活标签页 URL 中取得 `#/project/{projectId}/...`，再把
 ```powershell
 $env:POLARION_WRITES_ENABLED = "false"                  # 可选：固定为只读
 $env:POLARION_WRITE_PROJECT_IDS = "PROJECT_A,PROJECT_B" # 可选：项目白名单
-$env:POLARION_WRITE_DOCUMENT_LOCATIONS = "Design/SWR"   # 可选：LiveDoc 白名单
+$env:POLARION_WRITE_DOCUMENT_LOCATIONS = "Design/SWR"   # 可选：文档级白名单
 ```
 
-白名单为空时不限制正常业务项目；配置白名单后，仅允许命中的目标。升级与真实写入自测仍必须使用隔离、可丢弃的 Sandbox，不得借测试修改现有正式需求。生产编辑应满足：用户明确授权、精确确认、可用时提供 `expected_updated` 并发保护，以及写后字段回读验证。
+白名单为空时不限制正常业务项目；配置项目白名单后，仅允许命中的项目。配置文档白名单后采用失败关闭策略：只有能明确证明 LiveDoc 位置且命中的写入才允许执行，无法证明文档归属的项目级写入会被拒绝。升级与真实写入自测仍必须使用隔离、可丢弃的 Sandbox，不得借测试修改现有正式需求。生产编辑应满足：用户明确授权、精确确认、可用时提供 `expected_updated` 并发保护，以及写后字段回读验证。
 
 写工具不允许静默使用默认项目。必须显式传入 `project_id` 或 `polarion_url`，并提供精确确认值：
 
@@ -185,7 +187,7 @@ $env:POLARION_WRITE_DOCUMENT_LOCATIONS = "Design/SWR"   # 可选：LiveDoc 白�
 | Simulink 追踪 | `SIMULINK_TRACE:<projectId>:<workItemId>:<operation>:<url>` |
 | 批量 Simulink 追踪 | `BATCH_SIMULINK_TRACE:<projectId>:<operation>:<count>:<digest>` |
 | 声明式 Simulink 同步 | `SYNC_SIMULINK_TRACE:<projectId>:<digest>` |
-| 批量流程 | `BATCH_WORKFLOW:<projectId>:<actionId>:<count>` |
+| 批量流程 | `BATCH_WORKFLOW:<projectId>:<actionId>:<count>:<digest>` |
 
 示例对话：
 
@@ -265,7 +267,8 @@ npm run build
 npm test                 # 严格编译 + 单元/契约测试
 npm run smoke            # MCP 协议和 27 个工具清单
 npm run integration:matlab # 隔离 MATLAB/Simulink/Requirements Toolbox 闭环
-npm audit --omit=dev     # 生产依赖漏洞检查
+npm audit --omit=dev --registry=https://registry.npmjs.org # 生产依赖漏洞检查
+npm run integration:matlab:matrix                         # R2023b 优先，随后验证 R2025b
 ```
 
 认证集成测试需要自行设置非秘密目标参数：

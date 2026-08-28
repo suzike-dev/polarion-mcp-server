@@ -53,6 +53,79 @@ function urlKey(entry: SimulinkTraceEntry): string {
   return `${entry.work_item_id}|${entry.url}`;
 }
 
+const SAFE_MATLAB_NAVIGATION_FUNCTIONS = new Set(["rmiobjnavigate", "rmitmnavigate"]);
+
+function isLocalNavigationHost(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  const mappedHex = normalized.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex) {
+    const high = Number.parseInt(mappedHex[1]!, 16);
+    const low = Number.parseInt(mappedHex[2]!, 16);
+    return isLocalNavigationHost(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
+  }
+  const mappedDecimal = normalized.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (mappedDecimal) return isLocalNavigationHost(mappedDecimal[1]!);
+  const octets = normalized.split(".").map(Number);
+  const privateIpv4 = octets.length === 4 && octets.every((octet) => Number.isInteger(octet) && octet >= 0 && octet <= 255) && (
+    octets[0] === 0 || octets[0] === 10 || octets[0] === 127 ||
+    (octets[0] === 169 && octets[1] === 254) ||
+    (octets[0] === 172 && octets[1]! >= 16 && octets[1]! <= 31) ||
+    (octets[0] === 192 && octets[1] === 168)
+  );
+  return normalized === "localhost" || normalized.endsWith(".localhost") ||
+    normalized === "::" || normalized === "::1" || privateIpv4 ||
+    /^(?:fc|fd|fe[89ab])[0-9a-f]*:/.test(normalized);
+}
+
+export function isSafeTraceUrl(value: string): boolean {
+  let candidate: URL;
+  try {
+    candidate = new URL(value);
+  } catch {
+    return false;
+  }
+  if (!(["http:", "https:"] as string[]).includes(candidate.protocol)) return false;
+  if (candidate.username || candidate.password) return false;
+  if (/(?:^|\/)(?:\.{1,2}|(?:%2e){1,2})(?:\/|$)/i.test(value)) return false;
+  const matlabFeval = candidate.pathname.match(/^\/matlab\/feval\/([^/]+)$/);
+  if (matlabFeval) {
+    try {
+      return SAFE_MATLAB_NAVIGATION_FUNCTIONS.has(decodeURIComponent(matlabFeval[1]!));
+    } catch {
+      return false;
+    }
+  }
+  if (isLocalNavigationHost(candidate.hostname)) return false;
+  return true;
+}
+
+export function urlMatchesManagedTracePrefix(value: string, prefix: string): boolean {
+  try {
+    const candidate = new URL(value);
+    const boundary = new URL(prefix);
+    return candidate.origin === boundary.origin && candidate.pathname.startsWith(boundary.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeManagedTracePrefix(value: string): boolean {
+  let candidate: URL;
+  try {
+    candidate = new URL(value);
+  } catch {
+    return false;
+  }
+  if (!(["http:", "https:"] as string[]).includes(candidate.protocol)) return false;
+  if (candidate.username || candidate.password || candidate.search || candidate.hash) return false;
+  if (/(?:^|\/)(?:\.{1,2}|(?:%2e){1,2})(?:\/|$)/i.test(value)) return false;
+  if (candidate.pathname === "/" || !candidate.pathname.endsWith("/")) return false;
+  if (isLocalNavigationHost(candidate.hostname)) {
+    return candidate.pathname === "/matlab/";
+  }
+  return true;
+}
+
 export function reconcileTraceEntries(
   desiredEntries: SimulinkTraceEntry[],
   currentEntries: SimulinkTraceEntry[],
@@ -72,11 +145,15 @@ export function reconcileTraceEntries(
 
   const roleSet = new Set(managedRoles);
   const isManaged = (entry: SimulinkTraceEntry) =>
-    roleSet.has(entry.role ?? "") && managedUrlPrefixes.some((prefix) => entry.url.startsWith(prefix));
+    roleSet.has(entry.role ?? "") && managedUrlPrefixes.some((prefix) => urlMatchesManagedTracePrefix(entry.url, prefix));
   const current = normalizeTraceEntries(currentEntries);
   const managedCurrent = current.filter(isManaged);
   const currentByExact = new Map(managedCurrent.map((entry) => [traceKey(entry), entry]));
-  const currentByUrl = new Map(current.map((entry) => [urlKey(entry), entry]));
+  const currentByUrl = new Map<string, NormalizedTraceEntry[]>();
+  for (const entry of current) {
+    const key = urlKey(entry);
+    currentByUrl.set(key, [...(currentByUrl.get(key) ?? []), entry]);
+  }
   const desiredByExact = new Map(desired.map((entry) => [traceKey(entry), entry]));
 
   const result: TraceReconciliation = {
@@ -87,34 +164,59 @@ export function reconcileTraceEntries(
     conflicts: []
   };
   for (const entry of desired) {
+    const sameUrl = currentByUrl.get(urlKey(entry)) ?? [];
     const exact = currentByExact.get(traceKey(entry));
     if (exact) {
-      result.unchanged.push(entry);
-      continue;
-    }
-    const sameUrl = currentByUrl.get(urlKey(entry));
-    if (sameUrl && sameUrl.role !== entry.role) {
-      if (!isManaged(sameUrl)) {
+      if (sameUrl.length > 1) {
         result.conflicts.push({
           work_item_id: entry.work_item_id,
           url: entry.url,
-          current_role: sameUrl.role,
+          current_role: sameUrl.map((candidate) => candidate.role).join(","),
           desired_role: entry.role,
-          reason: "同一 URL 已使用不在本次托管范围内的角色，未自动覆盖。"
+          reason: "同一 URL 存在重复或多个角色；Polarion 删除接口只能按 URL 删除，无法安全地仅删除多余记录。"
+        });
+      } else {
+        result.unchanged.push(entry);
+      }
+      continue;
+    }
+    if (sameUrl.length > 0) {
+      if (sameUrl.length > 1 || sameUrl.some((candidate) => !isManaged(candidate))) {
+        result.conflicts.push({
+          work_item_id: entry.work_item_id,
+          url: entry.url,
+          current_role: sameUrl.map((candidate) => candidate.role).join(","),
+          desired_role: entry.role,
+          reason: "同一 URL 已存在无法按角色安全替换的链接，未自动覆盖。"
         });
         continue;
       }
+      const prior = sameUrl[0]!;
       result.role_changes.push({
         work_item_id: entry.work_item_id,
         url: entry.url,
-        current_role: sameUrl.role,
+        current_role: prior.role,
         desired_role: entry.role
       });
     }
     result.additions.push(entry);
   }
   for (const entry of managedCurrent) {
-    if (!desiredByExact.has(traceKey(entry))) result.removals.push(entry);
+    if (desiredByExact.has(traceKey(entry))) continue;
+    const sameUrl = currentByUrl.get(urlKey(entry)) ?? [];
+    if (sameUrl.length > 1) {
+      if (!result.conflicts.some((conflict) => conflict.work_item_id === entry.work_item_id && conflict.url === entry.url)) {
+        result.conflicts.push({
+          work_item_id: entry.work_item_id,
+          url: entry.url,
+          current_role: sameUrl.map((candidate) => candidate.role).join(","),
+          desired_role: "",
+          reason: "同一 URL 存在多个角色；Polarion 删除接口只能按 URL 删除，未自动删除。"
+        });
+      }
+      continue;
+    }
+    result.removals.push(entry);
   }
   return result;
 }

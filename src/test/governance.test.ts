@@ -33,6 +33,28 @@ test("current user resolves configured username without exposing credentials", a
   assert.doesNotMatch(requests[1] ?? "", /secret/);
 });
 
+test("SOAP client rejects oversized responses before XML parsing", async () => {
+  const config: PolarionConfig = { baseUrl: "https://polarion.example/polarion", projectId: "P", defaultDocumentLocation: "", authMode: "password", username: "tester", password: "secret", timeoutMs: 5000 };
+  const client = new PolarionSoapClient(config, async () => new Response("", {
+    status: 200,
+    headers: { "content-length": "20000001" }
+  }));
+  await assert.rejects(client.getCurrentUser(), /response exceeds the 20000000-byte safety limit/);
+});
+
+test("SOAP client aborts an oversized chunked response without Content-Length", async () => {
+  const config: PolarionConfig = { baseUrl: "https://polarion.example/polarion", projectId: "P", defaultDocumentLocation: "", authMode: "password", username: "tester", password: "secret", timeoutMs: 5000 };
+  const chunk = new Uint8Array(1_000_000);
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (let index = 0; index < 21; index += 1) controller.enqueue(chunk);
+      controller.close();
+    }
+  });
+  const client = new PolarionSoapClient(config, async () => new Response(body, { status: 200 }));
+  await assert.rejects(client.getCurrentUser(), /response exceeds the 20000000-byte safety limit/);
+});
+
 test("assignee and approval mutations independently read back state", async () => {
   const assigneeRequests: string[] = [];
   const assignee = fake([wi(), "<addAssigneeResponse><addAssigneeReturn>true</addAssigneeReturn></addAssigneeResponse>", wi("<assignee><id>u1</id></assignee>")], assigneeRequests);
@@ -73,4 +95,31 @@ test("Simulink hyperlink mutation uses addHyperlink and verifies readback", asyn
   assert.equal(result.verified, true);
   assert.match(requests.join("\n"), /addHyperlink/);
   assert.match(requests.join("\n"), /implements/);
+});
+
+test("Simulink hyperlink mutation rejects a stale work-item timestamp before write", async () => {
+  const requests: string[] = [];
+  const client = fake([wi("<updated>new</updated>")], requests);
+  await assert.rejects(
+    client.manageHyperlink({
+      projectId: "P",
+      workItemId: "REQ-1",
+      operation: "remove",
+      url: "https://example/model/one",
+      expectedUpdated: "old"
+    }),
+    /changed since it was read/
+  );
+  assert.doesNotMatch(requests.join("\n"), /removeHyperlink/);
+});
+
+test("Simulink hyperlink mutation refuses URL-only role conflicts", async () => {
+  const requests: string[] = [];
+  const url = "https://example/model/one";
+  const client = fake([wi(`<hyperlinks><role><id>external</id></role><uri>${url}</uri></hyperlinks>`)], requests);
+  await assert.rejects(
+    client.manageHyperlink({ projectId: "P", workItemId: "REQ-1", operation: "remove", url, role: "implements" }),
+    /URL-only removal was refused/
+  );
+  assert.doesNotMatch(requests.join("\n"), /removeHyperlink/);
 });

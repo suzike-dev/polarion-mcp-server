@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 
 const root = new URL("../", import.meta.url).pathname.replace(/^\/(.:)/, "$1");
 const ignored = new Set([".git", "node_modules", "dist", "coverage"]);
-const textExtensions = new Set([".ts", ".js", ".mjs", ".json", ".md", ".yml", ".yaml", ".ps1", ".toml", ".svg", ".example", ""]);
+const textExtensions = new Set([".ts", ".js", ".mjs", ".m", ".json", ".md", ".yml", ".yaml", ".ps1", ".toml", ".svg", ".example", ""]);
 const findings = [];
 
 async function walk(directory) {

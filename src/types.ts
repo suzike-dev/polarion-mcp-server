@@ -132,6 +132,7 @@ export interface WorkItemWorkflowActions {
   project_id: string;
   work_item_id: string;
   current_status?: string | undefined;
+  updated?: string | undefined;
   available: PolarionWorkflowAction[];
   unavailable: PolarionWorkflowAction[];
 }

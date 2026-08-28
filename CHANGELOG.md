@@ -1,5 +1,28 @@
 # 变更记录
 
+## 1.2.1 - 2026-08-28
+
+### 为什么升级
+
+- 第 1 轮多维安全、工具链和 MATLAB/Simulink 自检发现：同一 URL 多角色可能被按 URL 删除接口误伤；SOAP 写入成功但响应异常时原有日志式回滚无法可靠恢复；追踪 URL 可接受可执行的 `matlab:` 字符串；空清单、重复链接和错误 Verify 来源会破坏追踪一致性。
+- 兼容目标补充为 MATLAB R2023b 与 R2025b，且自动选择时优先 R2023b。
+
+### 改了什么
+
+- 声明式和批量追踪写入新增工作项 `updated` 漂移预检和逐次回读验证；同一工作项同一 URL 存在重复或多角色时停止自动变更。目标 WSDL 的超链接接口不支持原子条件写，因此失败时记录已确认项和未知项，不自动回滚，要求重新预检和确认。
+- 追踪 URL 仅允许安全 HTTP(S)；拒绝 `matlab:` 可执行 scheme、非白名单本地 `feval` 函数和仅含站点根路径的过宽托管前缀。SOAP 响应增加 20 MB 上限。
+- 文档白名单改为失败关闭：配置后，无法在写入前证明 LiveDoc 位置的操作一律拒绝。具有删除或移除能力的复合工具标记为 destructive。
+- MATLAB helper 支持空期望清单显式保留托管边界；单条和空 `desired_entries` 始终编码为 JSON 数组；链接函数重复运行保持幂等；审计与导出区分测试 Verify 和错误来源。
+- 明确当前不直接支持 Stateflow 对象，避免能力声明超出实现；双版本测试自动发现 R2023b/R2025b，并优先 R2023b。
+- 仓库包设置为 `private: true`，CI 的官方 Actions v5 锁定提交 SHA、完整拉取 Git 历史、`npm ci --ignore-scripts` 并统一运行 `npm run verify`；安全扫描覆盖 MATLAB `.m` 与完整 Git 历史，依赖审计固定官方 npm registry。
+
+### 测试与现场证据
+
+- TypeScript 严格编译和 51 项单元/契约测试通过；MCP smoke、SVG、敏感信息扫描和 npm 包预检通过。
+- MATLAB R2023b 与 R2025b 均通过真实 MATLAB MCP、7 个 helper 零 Code Analyzer findings、Requirements Toolbox、Simulink Test、`model_overview` 和 `model_read` 隔离闭环；重复调用不新增链接，模型/Test 参数互换被拒绝，错误 Implement/Verify 不计入覆盖且导出被拒绝，单条与空清单 JSON 结构正确，临时目录已删除。
+- 真实只读进程完成认证，并确认 15 类写工具均在网络写入前被只读策略拒绝。最终隔离回归仅使用新建临时项 `SPE-1045`、`SPE-1046`，完成评论、关系、附件、Simulink 追踪和声明式同步后删除；独立复查均为 `unresolvable=true`、`live_object=false`。
+- 本版自检和兼容验证未修改既有 Polarion 工作项、正式需求、正式模型或正式 `.slmx`；所有 MATLAB/Simulink 动态测试均在系统临时目录执行。
+
 ## 1.2.0 - 2026-08-28
 
 ### 为什么升级

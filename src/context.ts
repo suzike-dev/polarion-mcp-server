@@ -109,11 +109,12 @@ export function requireWriteAccess(
     throw new Error(`Project '${projectId}' is not in the Polarion write allowlist.`);
   }
   const documentAllowlist = config.writeDocumentLocations ?? [];
-  if (
-    documentLocation !== undefined &&
-    documentAllowlist.length > 0 &&
-    !documentAllowlist.includes(documentLocation)
-  ) {
+  if (documentAllowlist.length > 0 && documentLocation === undefined) {
+    throw new Error(
+      "A document write allowlist is configured, but this write target has no provable document location."
+    );
+  }
+  if (documentLocation !== undefined && documentAllowlist.length > 0 && !documentAllowlist.includes(documentLocation)) {
     throw new Error(
       `Document '${documentLocation}' is not in the Polarion write document allowlist.`
     );

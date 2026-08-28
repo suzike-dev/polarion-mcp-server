@@ -41,6 +41,7 @@ const parser = new XMLParser({
   processEntities: false,
   trimValues: true
 });
+const MAX_SOAP_RESPONSE_BYTES = 20_000_000;
 
 export function escapeXml(value: string): string {
   return value
@@ -442,7 +443,33 @@ export class PolarionSoapClient {
         redirect: "error",
         signal: controller.signal
       });
-      const xml = await response.text();
+      const contentLength = Number(response.headers.get("content-length"));
+      if (Number.isFinite(contentLength) && contentLength > MAX_SOAP_RESPONSE_BYTES) {
+        throw new Error(`Polarion SOAP response exceeds the ${MAX_SOAP_RESPONSE_BYTES}-byte safety limit.`);
+      }
+      let xml = "";
+      if (response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder("utf-8", { fatal: true });
+        let received = 0;
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          received += chunk.value.byteLength;
+          if (received > MAX_SOAP_RESPONSE_BYTES) {
+            await reader.cancel("SOAP response size limit exceeded");
+            controller.abort();
+            throw new Error(`Polarion SOAP response exceeds the ${MAX_SOAP_RESPONSE_BYTES}-byte safety limit.`);
+          }
+          xml += decoder.decode(chunk.value, { stream: true });
+        }
+        xml += decoder.decode();
+      } else {
+        xml = await response.text();
+        if (Buffer.byteLength(xml, "utf8") > MAX_SOAP_RESPONSE_BYTES) {
+          throw new Error(`Polarion SOAP response exceeds the ${MAX_SOAP_RESPONSE_BYTES}-byte safety limit.`);
+        }
+      }
       const parsed = parser.parse(xml) as unknown;
       const fault = extractFault(parsed);
       if (fault) throw new Error(fault);
@@ -596,6 +623,7 @@ export class PolarionSoapClient {
       project_id: projectId,
       work_item_id: workItemId,
       current_status: item.status,
+      updated: item.updated,
       available: asArray(unwrapSoapReturn(availableXml, "getAvailableActionsReturn")).map(normalizeWorkflowAction),
       unavailable: asArray(unwrapSoapReturn(unavailableXml, "getUnavailableActionsReturn")).map(normalizeWorkflowAction)
     };
@@ -878,9 +906,30 @@ export class PolarionSoapClient {
     }));
   }
 
-  public async manageHyperlink(input: { projectId: string; workItemId: string; operation: "add" | "remove"; url: string; role?: string | undefined }) {
+  public async manageHyperlink(input: { projectId: string; workItemId: string; operation: "add" | "remove"; url: string; role?: string | undefined; expectedUpdated?: string | undefined }) {
     const item = await this.getWorkItem(input.projectId, input.workItemId);
     if (!item.uri) throw new Error(`Work item '${input.workItemId}' did not return a URI.`);
+    if (input.expectedUpdated !== undefined && item.updated !== input.expectedUpdated) {
+      throw new Error(
+        `Work item '${input.workItemId}' changed since it was read (expected updated=${input.expectedUpdated}, actual=${item.updated ?? "unknown"}).`
+      );
+    }
+    const matching = item.hyperlinks.filter((entry) => entry.uri === input.url);
+    if (matching.length > 1) {
+      throw new Error(`Hyperlink '${input.url}' has multiple roles on '${input.workItemId}'; URL-only mutation is unsafe.`);
+    }
+    if (input.operation === "add" && matching.length === 1) {
+      if (matching[0]?.role !== input.role) {
+        throw new Error(`Hyperlink '${input.url}' already exists with role '${matching[0]?.role ?? "unknown"}'; role replacement requires guarded reconciliation.`);
+      }
+      return { operation: "add_hyperlink" as const, project_id: input.projectId, work_item_id: input.workItemId, url: input.url, role: input.role, executed: false, verified: true, no_op: true, item };
+    }
+    if (input.operation === "remove" && matching.length === 0) {
+      return { operation: "remove_hyperlink" as const, project_id: input.projectId, work_item_id: input.workItemId, url: input.url, role: input.role, executed: false, verified: true, no_op: true, item };
+    }
+    if (input.operation === "remove" && input.role && matching[0]?.role !== input.role) {
+      throw new Error(`Hyperlink '${input.url}' has role '${matching[0]?.role ?? "unknown"}', not requested role '${input.role}'; URL-only removal was refused.`);
+    }
     const operation = input.operation === "add" ? "addHyperlink" : "removeHyperlink";
     let body = `<svc:workitemURI>${escapeXml(item.uri)}</svc:workitemURI><svc:url>${escapeXml(input.url)}</svc:url>`;
     if (input.operation === "add") {

@@ -142,11 +142,11 @@ Confirmation must be `DELETE:<projectId>:<workItemId>`. A returned tombstone wit
 
 ## `polarion_batch_workflow`
 
-当用户要批量提交、批准或发布一组工作项时使用。`execute=false` 对最多 50 项做全量预检；`execute=true` 先验证精确确认和写入策略，再在所有工作项均声明动作可用后逐项执行与回读。确认值为 `BATCH_WORKFLOW:<projectId>:<actionId>:<count>`。Polarion 仍可能在执行阶段因负责人、解决结果等动态业务必填条件拒绝动作，返回结果会明确标识已执行项和失败项。
+当用户要批量提交、批准或发布一组工作项时使用。`execute=false` 对最多 50 项做全量预检，并返回绑定排序后工作项 ID、当前状态、更新时间和动作的摘要；`execute=true` 必须提供相同摘要并使用 `BATCH_WORKFLOW:<projectId>:<actionId>:<count>:<digest>` 确认。工作流通常不可逆，因此不自动回滚；执行阶段失败时会明确区分已确认执行项与状态未知项。Polarion 仍可能因负责人、解决结果等动态业务必填条件拒绝动作。
 
 ## `polarion_manage_simulink_trace`
 
-当用户要把 Simulink 模型、子系统、块、Stateflow 对象或测试结果的可导航 URL 挂到 Polarion 工作项，或解除该入口时使用。新增时必须提供项目内有效的超链接角色（通常为 `implements` 或 `verifies`），确认值为 `SIMULINK_TRACE:<projectId>:<workItemId>:<add|remove>:<url>`。
+当用户要把 Simulink 模型、子系统、块或测试结果的可导航 URL 挂到 Polarion 工作项，或解除该入口时使用。当前 MATLAB helper 不声明直接支持 Stateflow 对象，建议关联其所属 Simulink 子系统。新增时必须提供项目内有效的超链接角色（通常为 `implements` 或 `verifies`），确认值为 `SIMULINK_TRACE:<projectId>:<workItemId>:<add|remove>:<url>`。
 
 模型侧配套函数位于 `matlab/`：`polarionLinkSimulink` 建立 URL 直链并保存到外部 `~mdl.slmx`，`polarionAuditSimulinkLinks` 只读盘点模型链接。正式批量关联前应先审核需求—模型映射清单。
 
@@ -160,7 +160,7 @@ Confirmation must be `DELETE:<projectId>:<workItemId>`. A returned tombstone wit
 
 当用户把需求—模型—测试的完整期望清单作为权威输入，需要查看 Polarion 当前超链接与清单之间的增量差异，或经人工确认后把限定范围同步到期望状态时使用。`scope_work_item_ids` 限定工作项，`managed_url_prefixes` 和 `managed_roles` 共同限定本工具有权管理的超链接；期望清单中的每条记录必须同时落在三个边界内。
 
-`execute=false` 返回新增、删除、角色变化、无变化和冲突，并生成绑定完整期望状态、当前远端状态和管理边界的摘要。`execute=true` 需要原样提供 `expected_digest` 和 `SYNC_SIMULINK_TRACE:<projectId>:<digest>`。如果远端在预检后变化，摘要校验会在写入前失败；同一 URL 使用非托管角色时只报告冲突，不自动覆盖。执行中断时会按操作日志尝试补偿回滚，完成后再次独立回读。
+`execute=false` 返回新增、删除、角色变化、无变化和冲突，并生成绑定完整期望状态、当前远端状态和管理边界的摘要。`execute=true` 需要原样提供 `expected_digest` 和 `SYNC_SIMULINK_TRACE:<projectId>:<digest>`。如果远端在预检后变化，摘要校验会在写入前失败；同一 URL 使用非托管角色时只报告冲突，不自动覆盖。Polarion 超链接 SOAP 没有服务器端条件写参数，更新时间检查只能降低而不能消除检查—写入时间窗；执行中断时返回已确认日志和未知项，不自动回滚，必须重新预检并再次确认。
 
 `matlab/polarionExportTraceManifest.m` 使用 `slreq.getExternalURL` 从 Requirements Toolbox 的 `Implement` 和 `Verify` 链接导出与该工具 schema 对齐的清单，同时保留源标签作为人审证据。
 

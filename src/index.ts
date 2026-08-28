@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
 import * as z from "zod/v4";
 import { loadConfig } from "./config.js";
 import {
@@ -20,7 +21,7 @@ import {
 } from "./format.js";
 import { PolarionSoapClient } from "./soap.js";
 import type { PaginatedWorkItems, ResponseFormat } from "./types.js";
-import { normalizeTraceEntries, reconcileTraceEntries, traceBatchDigest, traceSyncDigest } from "./trace.js";
+import { isSafeManagedTracePrefix, isSafeTraceUrl, normalizeTraceEntries, reconcileTraceEntries, traceBatchDigest, traceSyncDigest, urlMatchesManagedTracePrefix } from "./trace.js";
 
 const config = loadConfig();
 const client = new PolarionSoapClient(config);
@@ -51,6 +52,13 @@ const createAnnotations = {
 const updateAnnotations = {
   readOnlyHint: false,
   destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: true
+} as const;
+
+const destructiveUpdateAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: true,
   idempotentHint: false,
   openWorldHint: true
 } as const;
@@ -269,7 +277,7 @@ export function createServer(): McpServer {
           response_format: responseFormatSchema
         })
         .strict(),
-      annotations: updateAnnotations
+      annotations: destructiveUpdateAnnotations
     },
     async ({
       work_item_id,
@@ -329,7 +337,7 @@ export function createServer(): McpServer {
           response_format: responseFormatSchema
         })
         .strict(),
-      annotations: updateAnnotations
+      annotations: createAnnotations
     },
     async ({
       work_item_id,
@@ -973,7 +981,7 @@ export function createServer(): McpServer {
       title: "维护工作项负责人",
       description: "当用户明确要求给既有工作项增加或移除负责人时使用；建议先读取允许负责人。执行前必须精确确认 ASSIGNEE:<projectId>:<workItemId>:<add|remove>:<userId>。",
       inputSchema: z.object({ work_item_id: workItemIdSchema, user_id: z.string().min(1).max(100), operation: z.enum(["add", "remove"]), confirmation: z.string().min(1).max(500), project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
-      annotations: updateAnnotations
+      annotations: destructiveUpdateAnnotations
     },
     async ({ work_item_id, user_id, operation, confirmation, project_id, polarion_url, response_format }) => {
       try {
@@ -991,7 +999,7 @@ export function createServer(): McpServer {
       title: "维护工作项审批",
       description: "当用户明确要求增加审批人、设置审批状态或移除审批人时使用；执行前必须精确确认 APPROVAL:<projectId>:<workItemId>:<operation>:<userId>:<status-or-none>。",
       inputSchema: z.object({ work_item_id: workItemIdSchema, user_id: z.string().min(1).max(100), operation: z.enum(["add", "set_status", "remove"]), status: z.string().min(1).max(100).optional(), confirmation: z.string().min(1).max(500), project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
-      annotations: updateAnnotations
+      annotations: destructiveUpdateAnnotations
     },
     async ({ work_item_id, user_id, operation, status, confirmation, project_id, polarion_url, response_format }) => {
       try {
@@ -1009,7 +1017,7 @@ export function createServer(): McpServer {
       title: "维护工作项附件",
       description: "当用户明确要求上传、新版本替换或删除工作项附件/验证证据时使用；只接受 Base64 内容。执行前必须精确确认 ATTACHMENT:<projectId>:<workItemId>:<operation>:<attachmentId-or-new>。",
       inputSchema: z.object({ work_item_id: workItemIdSchema, operation: z.enum(["create", "update", "delete"]), attachment_id: z.string().min(1).max(200).optional(), file_name: z.string().min(1).max(255).optional(), title: z.string().max(500).optional(), data_base64: z.string().max(20_000_000).optional(), confirmation: z.string().min(1).max(500), project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
-      annotations: updateAnnotations
+      annotations: destructiveUpdateAnnotations
     },
     async ({ work_item_id, operation, attachment_id, file_name, title, data_base64, confirmation, project_id, polarion_url, response_format }) => {
       try {
@@ -1062,14 +1070,15 @@ export function createServer(): McpServer {
     {
       title: "维护 Polarion 与 Simulink 追踪入口",
       description: "当用户明确要求把 Simulink 模型、子系统、块或测试的可导航 URL 挂到 Polarion 工作项，或解除该入口时使用；Simulink 侧链接应外置保存到 .slmx。执行前必须精确确认 SIMULINK_TRACE:<projectId>:<workItemId>:<add|remove>:<url>。",
-      inputSchema: z.object({ work_item_id: workItemIdSchema, operation: z.enum(["add", "remove"]), url: z.url().max(4000), role: z.string().min(1).max(100).optional(), confirmation: z.string().min(1).max(5000), project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
-      annotations: updateAnnotations
+      inputSchema: z.object({ work_item_id: workItemIdSchema, operation: z.enum(["add", "remove"]), url: z.string().max(4000).refine(isSafeTraceUrl, "Only safe HTTP(S) trace URLs are allowed; executable matlab: URLs are rejected."), role: z.string().min(1).max(100).optional(), confirmation: z.string().min(1).max(5000), project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
+      annotations: destructiveUpdateAnnotations
     },
     async ({ work_item_id, operation, url, role, confirmation, project_id, polarion_url, response_format }) => {
       try {
         const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url, requireExplicit: true });
         requireWriteConfirmation(confirmation, `SIMULINK_TRACE:${context.projectId}:${work_item_id}:${operation}:${url}`); requireWriteAccess(config, context.projectId);
         const result = await client.manageHyperlink({ projectId: context.projectId, workItemId: work_item_id, operation, url, role });
+        if (result.verified !== true) throw new Error("Hyperlink mutation completed but independent readback did not match the requested state.");
         return { content: [{ type: "text", text: textResult(result, `Simulink 追踪入口${operation === "add" ? "建立" : "解除"}${result.verified ? "并回读验证完成" : "后回读不一致"}。`, response_format as ResponseFormat) }], structuredContent: result };
       } catch (error: unknown) { return errorResult("Simulink 追踪入口维护", error); }
     }
@@ -1079,27 +1088,38 @@ export function createServer(): McpServer {
     "polarion_batch_workflow",
     {
       title: "预检或批量执行工作流",
-      description: "当用户要把一组工作项批量提交、批准或发布时使用；execute=false 只做全量预检，execute=true 仅在全部工作项均允许该动作后逐项执行并回读。执行前必须精确确认 BATCH_WORKFLOW:<projectId>:<actionId>:<count>。",
-      inputSchema: z.object({ work_item_ids: z.array(workItemIdSchema).min(1).max(50), action_id: z.number().int().nonnegative(), execute: z.boolean().default(false), confirmation: z.string().max(500).optional(), project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
-      annotations: updateAnnotations
+      description: "当用户要把一组工作项批量提交、批准或发布时使用；execute=false 只做全量预检并返回绑定工作项、状态和更新时间的摘要，execute=true 仅在摘要未漂移且全部工作项均允许该动作后逐项执行并回读。工作流通常不可逆，失败会明确列出已执行项而不自动回滚。",
+      inputSchema: z.object({ work_item_ids: z.array(workItemIdSchema).min(1).max(50), action_id: z.number().int().nonnegative(), execute: z.boolean().default(false), expected_digest: z.string().regex(/^[a-f0-9]{16}$/).optional(), confirmation: z.string().max(500).optional(), project_id: projectIdSchema, polarion_url: polarionUrlSchema, response_format: responseFormatSchema }).strict(),
+      annotations: destructiveUpdateAnnotations
     },
-    async ({ work_item_ids, action_id, execute, confirmation, project_id, polarion_url, response_format }) => {
+    async ({ work_item_ids, action_id, execute, expected_digest, confirmation, project_id, polarion_url, response_format }) => {
       try {
-        const ids = [...new Set(work_item_ids)];
+        const ids = [...new Set(work_item_ids)].sort();
         const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url, requireExplicit: execute });
         if (execute) {
-          requireWriteConfirmation(confirmation ?? "", `BATCH_WORKFLOW:${context.projectId}:${action_id}:${ids.length}`);
+          if (!expected_digest) throw new Error("expected_digest is required when execute=true.");
+          requireWriteConfirmation(confirmation ?? "", `BATCH_WORKFLOW:${context.projectId}:${action_id}:${ids.length}:${expected_digest}`);
           requireWriteAccess(config, context.projectId);
         }
-        const preflight = await Promise.all(ids.map(async (id) => { const actions = await client.listWorkItemWorkflowActions(context.projectId, id); return { work_item_id: id, current_status: actions.current_status, available: actions.available.some((action) => action.action_id === action_id) }; }));
-        const blocked = preflight.filter((entry) => !entry.available);
+        const preflight = await Promise.all(ids.map(async (id) => { const actions = await client.listWorkItemWorkflowActions(context.projectId, id); return { work_item_id: id, current_status: actions.current_status, updated: actions.updated, available: actions.available.some((action) => action.action_id === action_id) }; }));
+        const digest = createHash("sha256").update(JSON.stringify({ project_id: context.projectId, action_id, preflight })).digest("hex").slice(0, 16);
+        const blocked = preflight.filter((entry) => !entry.available || !entry.updated);
         if (!execute) {
-          const data = { project_id: context.projectId, action_id, execute: false, ready: blocked.length === 0, preflight };
+          const data = { project_id: context.projectId, action_id, execute: false, digest, confirmation_required: `BATCH_WORKFLOW:${context.projectId}:${action_id}:${ids.length}:${digest}`, ready: blocked.length === 0, preflight };
           return { content: [{ type: "text", text: textResult(data, `批量工作流预检：${ids.length - blocked.length}/${ids.length} 项可执行。`, response_format as ResponseFormat) }], structuredContent: data };
         }
+        if (digest !== expected_digest) throw new Error(`Workflow state changed after preflight. Expected digest ${expected_digest}, current digest ${digest}. No workflow action was executed.`);
         if (blocked.length > 0) throw new Error(`Batch preflight failed for: ${blocked.map((entry) => entry.work_item_id).join(", ")}. No workflow action was executed.`);
         const results = [];
-        for (const id of ids) results.push(await client.performWorkItemWorkflowAction({ projectId: context.projectId, workItemId: id, actionId: action_id }));
+        for (const entry of preflight) {
+          try {
+            const result = await client.performWorkItemWorkflowAction({ projectId: context.projectId, workItemId: entry.work_item_id, actionId: action_id, expectedUpdated: entry.updated });
+            if (result.verified !== true) throw new Error(`workflow readback verification failed for ${entry.work_item_id}`);
+            results.push(result);
+          } catch (workflowError: unknown) {
+            throw new Error(`Batch workflow stopped with unknown_at=${entry.work_item_id}: ${workflowError instanceof Error ? workflowError.message : String(workflowError)}. Confirmed partial applied IDs: ${results.map((result) => result.work_item_id).join(", ") || "none"}. The unknown item may have changed if the write succeeded before response/readback failure. Workflow transitions are not automatically rolled back.`);
+          }
+        }
         const data = { project_id: context.projectId, action_id, execute: true, count: results.length, verified: results.every((entry) => entry.verified), results };
         return { content: [{ type: "text", text: textResult(data, `批量工作流已执行 ${results.length} 项，${data.verified ? "全部回读通过" : "存在回读不一致"}。`, response_format as ResponseFormat) }], structuredContent: data };
       } catch (error: unknown) { return errorResult("批量工作流", error); }
@@ -1113,45 +1133,72 @@ export function createServer(): McpServer {
       description: "当用户已经形成需求—模型/测试映射清单，要在正式写入前批量预检，或经确认后批量建立/解除 Polarion 侧 Simulink 追踪入口时使用；预检会返回绑定清单内容的摘要，执行确认必须包含该摘要。",
       inputSchema: z.object({
         operation: z.enum(["add", "remove"]),
-        entries: z.array(z.object({ work_item_id: workItemIdSchema, url: z.url().max(4000), role: z.string().min(1).max(100).optional() }).strict()).min(1).max(100),
+        entries: z.array(z.object({ work_item_id: workItemIdSchema, url: z.string().max(4000).refine(isSafeTraceUrl, "Only safe HTTP(S) trace URLs are allowed."), role: z.string().min(1).max(100).optional() }).strict()).min(1).max(100),
         execute: z.boolean().default(false),
         confirmation: z.string().max(500).optional(),
         project_id: projectIdSchema,
         polarion_url: polarionUrlSchema,
         response_format: responseFormatSchema
       }).strict(),
-      annotations: updateAnnotations
+      annotations: destructiveUpdateAnnotations
     },
     async ({ operation, entries, execute, confirmation, project_id, polarion_url, response_format }) => {
       try {
         const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url, requireExplicit: execute });
         const normalized = normalizeTraceEntries(entries);
+        const duplicateUrl = normalized.find((entry, index) => index > 0 && entry.work_item_id === normalized[index - 1]?.work_item_id && entry.url === normalized[index - 1]?.url);
+        if (duplicateUrl) throw new Error(`Batch contains the same work item and URL more than once: ${duplicateUrl.work_item_id} ${duplicateUrl.url}.`);
         if (operation === "add" && normalized.some((entry) => !entry.role)) throw new Error("Every add entry must provide a hyperlink role.");
         const digest = traceBatchDigest(context.projectId, operation, normalized);
         if (execute) {
           requireWriteConfirmation(confirmation ?? "", `BATCH_SIMULINK_TRACE:${context.projectId}:${operation}:${normalized.length}:${digest}`);
           requireWriteAccess(config, context.projectId);
         }
-        const preflight = [];
+        const preflight: Array<{
+          work_item_id: string;
+          url: string;
+          role: string;
+          work_item_exists: boolean;
+          item_updated: string | undefined;
+          already_present: boolean;
+          duplicate_url_roles: boolean;
+          existing_role: string | undefined;
+        }> = [];
         for (const entry of normalized) {
           const item = await client.getWorkItem(context.projectId, entry.work_item_id);
-          const existing = item.hyperlinks.find((link) => link.uri === entry.url);
-          preflight.push({ ...entry, work_item_exists: item.unresolvable !== true && item.id === entry.work_item_id, already_present: Boolean(existing), existing_role: existing?.role });
+          const matching = item.hyperlinks.filter((link) => link.uri === entry.url);
+          preflight.push({ ...entry, work_item_exists: item.unresolvable !== true && item.id === entry.work_item_id, item_updated: item.updated, already_present: matching.length === 1, duplicate_url_roles: matching.length > 1, existing_role: matching[0]?.role });
         }
-        const blocked = preflight.filter((entry) => !entry.work_item_exists || (operation === "add" && entry.already_present && entry.existing_role !== entry.role));
+        const blocked = preflight.filter((entry) => !entry.work_item_exists || !entry.item_updated || entry.duplicate_url_roles || (operation === "add" && entry.already_present && entry.existing_role !== entry.role) || (operation === "remove" && entry.already_present && !entry.existing_role));
         const confirmationRequired = `BATCH_SIMULINK_TRACE:${context.projectId}:${operation}:${normalized.length}:${digest}`;
         if (!execute) {
           const data = { project_id: context.projectId, operation, execute: false, digest, confirmation_required: confirmationRequired, ready: blocked.length === 0, preflight };
           return { content: [{ type: "text", text: textResult(data, `Simulink 批量追踪预检：${normalized.length - blocked.length}/${normalized.length} 项就绪；确认摘要 ${digest}。`, response_format as ResponseFormat) }], structuredContent: data };
         }
         if (blocked.length > 0) throw new Error(`Batch trace preflight failed for ${blocked.length} entries. No hyperlink mutation was executed.`);
+        const updatedByWorkItem = new Map(preflight.map((entry) => [entry.work_item_id, entry.item_updated!]));
+        const journal: Array<{ work_item_id: string; url: string; role: string; operation: "add" | "remove"; after_updated: string }> = [];
         const results = [];
-        for (const entry of preflight) {
-          if ((operation === "add" && entry.already_present) || (operation === "remove" && !entry.already_present)) {
-            results.push({ ...entry, executed: false, verified: true, no_op: true });
-          } else {
-            results.push(await client.manageHyperlink({ projectId: context.projectId, workItemId: entry.work_item_id, operation, url: entry.url, role: entry.role || undefined }));
+        let unknownAt: { work_item_id: string; url: string } | undefined;
+        try {
+          for (const entry of preflight) {
+            if ((operation === "add" && entry.already_present) || (operation === "remove" && !entry.already_present)) {
+              results.push({ ...entry, executed: false, verified: true, no_op: true });
+            } else {
+              unknownAt = { work_item_id: entry.work_item_id, url: entry.url };
+              const expectedUpdated = updatedByWorkItem.get(entry.work_item_id);
+              const result = await client.manageHyperlink({ projectId: context.projectId, workItemId: entry.work_item_id, operation, url: entry.url, role: entry.role || undefined, expectedUpdated });
+              if (result.verified !== true) throw new Error(`Hyperlink ${operation} readback verification failed for ${entry.work_item_id}.`);
+              if (!result.item.updated) throw new Error(`Hyperlink ${operation} readback for ${entry.work_item_id} has no updated timestamp.`);
+              updatedByWorkItem.set(entry.work_item_id, result.item.updated);
+              journal.push({ work_item_id: entry.work_item_id, url: entry.url, role: entry.role, operation, after_updated: result.item.updated });
+              results.push(result);
+              unknownAt = undefined;
+            }
           }
+        } catch (mutationError: unknown) {
+          const message = mutationError instanceof Error ? mutationError.message : String(mutationError);
+          throw new Error(`Batch trace mutation stopped: ${message}. Confirmed journal: ${JSON.stringify(journal)}. Unknown at: ${unknownAt ? `${unknownAt.work_item_id} ${unknownAt.url}` : "none"}. No automatic rollback was attempted; run a fresh preflight and obtain new confirmation before any correction.`);
         }
         const data = { project_id: context.projectId, operation, execute: true, digest, count: results.length, verified: results.every((entry) => entry.verified === true), results };
         return { content: [{ type: "text", text: textResult(data, `Simulink 批量追踪已处理 ${results.length} 项，${data.verified ? "全部回读通过" : "存在回读不一致"}。`, response_format as ResponseFormat) }], structuredContent: data };
@@ -1166,8 +1213,8 @@ export function createServer(): McpServer {
       description: "当用户已有完整的需求—模型—测试期望清单，要审计 Polarion 当前超链接与清单的增量差异，或经确认后只在限定工作项、URL 前缀和角色范围内同步时使用；预检后状态漂移会导致摘要失配并拒绝写入。",
       inputSchema: z.object({
         scope_work_item_ids: z.array(workItemIdSchema).min(1).max(100),
-        desired_entries: z.array(z.object({ work_item_id: workItemIdSchema, url: z.string().regex(/^(https?:\/\/|matlab:)/).max(4000), role: z.string().min(1).max(100) }).strict()).max(200),
-        managed_url_prefixes: z.array(z.string().regex(/^(https?:\/\/[^/]+\/|matlab:)/).max(1000)).min(1).max(10),
+        desired_entries: z.array(z.object({ work_item_id: workItemIdSchema, url: z.string().max(4000).refine(isSafeTraceUrl, "Only safe HTTP(S) trace URLs are allowed."), role: z.string().min(1).max(100) }).strict()).max(200),
+        managed_url_prefixes: z.array(z.string().max(1000).refine(isSafeManagedTracePrefix, "Managed prefixes must be scoped HTTP(S) paths; origin roots and matlab: schemes are rejected.")).min(1).max(10),
         managed_roles: z.array(z.string().min(1).max(100)).min(1).max(10),
         execute: z.boolean().default(false),
         expected_digest: z.string().regex(/^[a-f0-9]{16}$/).optional(),
@@ -1176,7 +1223,7 @@ export function createServer(): McpServer {
         polarion_url: polarionUrlSchema,
         response_format: responseFormatSchema
       }).strict(),
-      annotations: updateAnnotations
+      annotations: destructiveUpdateAnnotations
     },
     async ({ scope_work_item_ids, desired_entries, managed_url_prefixes, managed_roles, execute, expected_digest, confirmation, project_id, polarion_url, response_format }) => {
       try {
@@ -1188,7 +1235,7 @@ export function createServer(): McpServer {
         const roleSet = new Set(roles);
         if (desired.some((entry) => !scopeSet.has(entry.work_item_id))) throw new Error("Every desired entry must belong to scope_work_item_ids.");
         if (desired.some((entry) => !roleSet.has(entry.role))) throw new Error("Every desired entry role must belong to managed_roles.");
-        if (desired.some((entry) => !prefixes.some((prefix) => entry.url.startsWith(prefix)))) throw new Error("Every desired entry URL must match managed_url_prefixes.");
+        if (desired.some((entry) => !prefixes.some((prefix) => urlMatchesManagedTracePrefix(entry.url, prefix)))) throw new Error("Every desired entry URL must match managed_url_prefixes.");
         const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url, requireExplicit: execute });
         if (execute) {
           if (!expected_digest) throw new Error("expected_digest is required when execute=true.");
@@ -1197,17 +1244,21 @@ export function createServer(): McpServer {
         }
         const readCurrent = async () => {
           const entries: Array<{ work_item_id: string; url: string; role: string }> = [];
+          const updatedByWorkItem = new Map<string, string>();
           for (const id of scopeIds) {
             const item = await client.getWorkItem(context.projectId, id);
             if (item.unresolvable === true || item.id !== id) throw new Error(`Work item ${id} is not resolvable in project ${context.projectId}.`);
+            if (!item.updated) throw new Error(`Work item ${id} did not return an updated timestamp; guarded synchronization cannot continue.`);
+            updatedByWorkItem.set(id, item.updated);
             for (const hyperlink of item.hyperlinks) {
               if (!hyperlink.uri) continue;
               entries.push({ work_item_id: id, url: hyperlink.uri, role: hyperlink.role ?? "" });
             }
           }
-          return entries;
+          return { entries, updatedByWorkItem };
         };
-        const current = await readCurrent();
+        const initialState = await readCurrent();
+        const current = initialState.entries;
         const reconciliation = reconcileTraceEntries(desired, current, prefixes, roles);
         const digest = traceSyncDigest(context.projectId, scopeIds, desired, current, prefixes, roles);
         const confirmationRequired = `SYNC_SIMULINK_TRACE:${context.projectId}:${digest}`;
@@ -1219,49 +1270,63 @@ export function createServer(): McpServer {
         if (digest !== expected_digest) throw new Error(`Trace state changed after preflight. Expected digest ${expected_digest}, current digest ${digest}. No hyperlink mutation was executed.`);
         if (!ready) throw new Error(`Trace reconciliation has ${reconciliation.conflicts.length} unmanaged conflicts. No hyperlink mutation was executed.`);
 
-        const removed: typeof reconciliation.removals = [];
-        const added: typeof reconciliation.additions = [];
-        const rollbackChanges = async () => {
-          const rollbackErrors: string[] = [];
-          for (const entry of [...added].reverse()) {
-            try { await client.manageHyperlink({ projectId: context.projectId, workItemId: entry.work_item_id, operation: "remove", url: entry.url, role: entry.role }); }
-            catch (rollbackError: unknown) { rollbackErrors.push(rollbackError instanceof Error ? rollbackError.message : String(rollbackError)); }
-          }
-          for (const entry of [...removed].reverse()) {
-            try { await client.manageHyperlink({ projectId: context.projectId, workItemId: entry.work_item_id, operation: "add", url: entry.url, role: entry.role }); }
-            catch (rollbackError: unknown) { rollbackErrors.push(rollbackError instanceof Error ? rollbackError.message : String(rollbackError)); }
-          }
-          return rollbackErrors;
+        const mutateVerified = async (
+          entry: (typeof reconciliation.additions)[number],
+          operation: "add" | "remove",
+          updatedByWorkItem: Map<string, string>
+        ) => {
+          const expectedUpdated = updatedByWorkItem.get(entry.work_item_id);
+          if (!expectedUpdated) throw new Error(`Missing optimistic-lock timestamp for ${entry.work_item_id}.`);
+          const result = await client.manageHyperlink({
+            projectId: context.projectId,
+            workItemId: entry.work_item_id,
+            operation,
+            url: entry.url,
+            role: entry.role,
+            expectedUpdated
+          });
+          if (result.verified !== true) throw new Error(`${operation} hyperlink readback verification failed for ${entry.work_item_id} ${entry.url}.`);
+          if (!result.item.updated) throw new Error(`Mutation readback for ${entry.work_item_id} did not return an updated timestamp.`);
+          updatedByWorkItem.set(entry.work_item_id, result.item.updated);
+          return result;
         };
+        const journal: Array<{ entry: (typeof reconciliation.additions)[number]; operation: "add" | "remove"; after_updated: string }> = [];
+        let removedCount = 0;
+        let addedCount = 0;
+        let unknownAt: { entry: (typeof reconciliation.additions)[number]; operation: "add" | "remove" } | undefined;
         try {
           for (const entry of reconciliation.removals) {
-            await client.manageHyperlink({ projectId: context.projectId, workItemId: entry.work_item_id, operation: "remove", url: entry.url, role: entry.role });
-            removed.push(entry);
+            unknownAt = { entry, operation: "remove" };
+            const result = await mutateVerified(entry, "remove", initialState.updatedByWorkItem);
+            journal.push({ entry, operation: "remove", after_updated: result.item.updated! });
+            removedCount += 1;
+            unknownAt = undefined;
           }
           for (const entry of reconciliation.additions) {
-            await client.manageHyperlink({ projectId: context.projectId, workItemId: entry.work_item_id, operation: "add", url: entry.url, role: entry.role });
-            added.push(entry);
+            unknownAt = { entry, operation: "add" };
+            const result = await mutateVerified(entry, "add", initialState.updatedByWorkItem);
+            journal.push({ entry, operation: "add", after_updated: result.item.updated! });
+            addedCount += 1;
+            unknownAt = undefined;
           }
         } catch (mutationError: unknown) {
-          const rollbackErrors = await rollbackChanges();
           const message = mutationError instanceof Error ? mutationError.message : String(mutationError);
-          throw new Error(`Trace synchronization failed: ${message}. Rollback ${rollbackErrors.length === 0 ? "completed" : `had ${rollbackErrors.length} error(s): ${rollbackErrors.join(" | ")}`}.`);
+          throw new Error(`Trace synchronization stopped: ${message}. Confirmed journal: ${JSON.stringify(journal)}. Unknown at: ${unknownAt ? `${unknownAt.operation} ${unknownAt.entry.work_item_id} ${unknownAt.entry.url}` : "none"}. No automatic rollback was attempted; run a fresh preflight and obtain new confirmation before any correction.`);
         }
 
         let finalReconciliation;
         let verified = false;
         try {
           const finalCurrent = await readCurrent();
-          finalReconciliation = reconcileTraceEntries(desired, finalCurrent, prefixes, roles);
+          finalReconciliation = reconcileTraceEntries(desired, finalCurrent.entries, prefixes, roles);
           verified = finalReconciliation.additions.length === 0 && finalReconciliation.removals.length === 0 && finalReconciliation.conflicts.length === 0;
           if (!verified) throw new Error("independent readback did not match the desired manifest");
         } catch (verificationError: unknown) {
-          const rollbackErrors = await rollbackChanges();
           const message = verificationError instanceof Error ? verificationError.message : String(verificationError);
-          throw new Error(`Trace synchronization verification failed: ${message}. Rollback ${rollbackErrors.length === 0 ? "completed" : `had ${rollbackErrors.length} error(s): ${rollbackErrors.join(" | ")}`}.`);
+          throw new Error(`Trace synchronization verification failed: ${message}. Confirmed journal: ${JSON.stringify(journal)}. No automatic rollback was attempted because Polarion hyperlink SOAP mutations do not provide atomic compare-and-set. Run a fresh preflight and obtain new confirmation before any correction.`);
         }
-        const data = { project_id: context.projectId, execute: true, digest, scope_count: scopeIds.length, removed_count: removed.length, added_count: added.length, verified, final_reconciliation: finalReconciliation };
-        return { content: [{ type: "text", text: textResult(data, `Simulink 声明式同步完成：新增 ${added.length}，删除 ${removed.length}，独立回读一致。`, response_format as ResponseFormat) }], structuredContent: data };
+        const data = { project_id: context.projectId, execute: true, digest, scope_count: scopeIds.length, removed_count: removedCount, added_count: addedCount, verified, final_reconciliation: finalReconciliation };
+        return { content: [{ type: "text", text: textResult(data, `Simulink 声明式同步完成：新增 ${addedCount}，删除 ${removedCount}，独立回读一致。`, response_format as ResponseFormat) }], structuredContent: data };
       } catch (error: unknown) { return errorResult("Simulink 声明式同步", error); }
     }
   );

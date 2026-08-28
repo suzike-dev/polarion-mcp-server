@@ -1,7 +1,16 @@
 # 发布验证记录
 
-版本：1.2.0
+版本：1.2.1
 日期：2026-08-28
+
+## v1.2.1 双版本兼容与两轮自检闭环
+
+- 第 1 轮由工具链、安全、MATLAB/Simulink 三个独立 Agent 审查；所有已确认问题均修复后进入第 2 轮独立复审。
+- TypeScript 严格编译通过；51/51 单元与 SOAP 契约测试通过；27 个 MCP 工具的名称、Schema、annotations 和触发场景通过 smoke 验证；SVG、工作树与完整 Git 历史安全扫描、npm 官方 registry 依赖审计和包预检通过。CI Actions 锁定 SHA，并以完整历史和 `npm ci --ignore-scripts` 执行。
+- 追踪 URL 拒绝可执行 `matlab:` scheme、非许可本机 MATLAB 函数和站点根级托管前缀；同一 URL 重复或多角色停止自动变更。批量与声明式同步使用 `updated` best-effort 漂移预检和逐次回读。Polarion 超链接 SOAP 无原子 CAS；失败时不自动回滚，而是报告已确认日志与未知项，并要求重新预检确认。
+- MATLAB R2023b 与 R2025b 均由真实 MATLAB MCP 启动；7 个 helper 的 Code Analyzer findings 为 0，Requirements Toolbox/Simulink Test 的幂等链接、模型/Test 参数互换拒绝、错误 Implement/Verify 分类、单条和空清单 JSON、`model_overview` 与 `model_read` 全部通过。自动发现顺序优先 R2023b。
+- 真实 Polarion 强制只读进程验证 15 类写工具均在网络写入前拒绝。最终隔离项 `SPE-1045`、`SPE-1046` 完成评论、关系、附件、Simulink 链接和声明式同步后删除；再次独立读取均为 `unresolvable=true`、`live_object=false`。
+- 负责人、审批和批量工作流执行仍为 partial：临时项没有允许负责人或审批样本，流程被负责人/解决结果必填规则拒绝；未修改任何既有工作项。
 
 ## v1.2.0 声明式追踪同步闭环
 
@@ -34,7 +43,7 @@
 ## 自动化验证
 
 - TypeScript 严格编译：通过。
-- 单元及 SOAP 契约测试：44/44 通过。
+- 单元及 SOAP 契约测试：51/51 通过。
 - MCP stdio 工具发现：27 个工具名称、Schema、副作用标注和触发场景 description 符合预期。
 - 27 个 description 均包含“当……时使用”的可判定触发语义，并明确容易混淆工具之间的选型边界。
 - 评论新增契约：确认发送 `addComment`，富文本类型、标题和正文符合目标 WSDL，并按返回 URI 回读验证。

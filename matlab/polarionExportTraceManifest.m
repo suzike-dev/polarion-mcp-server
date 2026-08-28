@@ -6,6 +6,7 @@ arguments
     outputFile (1,1) string = ""
     options.ProjectId (1,1) string = ""
     options.WorkItemPattern (1,1) string = "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$"
+    options.ManagedUrlPrefixes (:,1) string = strings(0,1)
 end
 
 reqSet = slreq.load(reqSetFile);
@@ -19,7 +20,7 @@ evidence = struct('work_item_id', {}, 'link_type', {}, 'source_label', {}, 'url'
 for itemIndex = 1:numel(items)
     requirement = items{itemIndex};
     workItemId = string(requirement.Id);
-    if isempty(regexp(workItemId, options.WorkItemPattern, 'once')) %#ok<RGXP1>
+    if isempty(regexp(workItemId, options.WorkItemPattern, 'once'))
         continue;
     end
     scopeIds(end + 1, 1) = workItemId; %#ok<AGROW>
@@ -35,6 +36,12 @@ for itemIndex = 1:numel(items)
             continue;
         end
         sourceStruct = source(link);
+        sourceKind = polarionTraceSourceKind(sourceStruct);
+        if (linkType == "Verify" && sourceKind ~= "test") || (linkType == "Implement" && sourceKind ~= "model")
+            error('polarion:InvalidTraceSource', ...
+                '%s 链接的来源类型为 %s，不符合模型实现或测试验证语义：%s', ...
+                linkType, sourceKind, string(getSourceLabel(link)));
+        end
         url = string(slreq.getExternalURL(sourceStruct));
         row.work_item_id = char(workItemId);
         row.url = char(url);
@@ -49,19 +56,22 @@ for itemIndex = 1:numel(items)
 end
 
 scopeIds = unique(scopeIds, 'stable');
-if isempty(entries)
-    prefixes = strings(0, 1);
-else
+prefixes = unique(options.ManagedUrlPrefixes, 'stable');
+if ~isempty(entries)
     urls = string({entries.url});
-    prefixes = strings(size(urls));
+    detectedPrefixes = strings(size(urls));
     for urlIndex = 1:numel(urls)
-        token = regexp(urls(urlIndex), '^(https?://[^/]+/matlab/|matlab:)', 'match', 'once');
+        token = regexp(urls(urlIndex), '^https?://[^/]+/matlab/', 'match', 'once');
         if token == ""
             error('polarion:UnsupportedNavigationUrl', '不支持自动托管的导航 URL：%s', urls(urlIndex));
         end
-        prefixes(urlIndex) = token;
+        detectedPrefixes(urlIndex) = token;
     end
-    prefixes = unique(prefixes, 'stable');
+    prefixes = unique([prefixes; detectedPrefixes(:)], 'stable');
+end
+if isempty(prefixes)
+    error('polarion:ManagedUrlPrefixesRequired', ...
+        '空期望清单必须显式提供 ManagedUrlPrefixes，才能在受控边界内删除远端旧链接。');
 end
 manifest = struct( ...
     'schema_version', '1.0', ...
@@ -82,7 +92,10 @@ if outputFile ~= ""
     if fileId < 0
         error('polarion:ManifestWriteFailed', '无法写入追踪清单：%s', outputFile);
     end
-    cleanup = onCleanup(@() fclose(fileId)); %#ok<NASGU>
-    fwrite(fileId, jsonencode(manifest, PrettyPrint=true), 'char');
+    cleanup = onCleanup(@() fclose(fileId));
+    jsonManifest = manifest;
+    jsonManifest.desired_entries = num2cell(entries);
+    jsonManifest.evidence = num2cell(evidence);
+    fwrite(fileId, jsonencode(jsonManifest, PrettyPrint=true), 'char');
 end
 end

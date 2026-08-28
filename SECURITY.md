@@ -21,3 +21,5 @@ Include the affected version, platform, reproduction steps, and impact. Never in
 ## Destructive operations
 
 Create, update, and delete tools require explicit target context and exact confirmation strings. Polarion remains the authority for user permissions, workflow restrictions, and audit history.
+
+When a document-location allowlist is configured, writes without a provable LiveDoc location are rejected. Simulink trace links accept only guarded HTTP(S) navigation URLs; executable `matlab:` schemes and origin-wide managed prefixes are rejected. Work-item timestamps are a best-effort pre-write drift check, not atomic compare-and-set: Polarion hyperlink SOAP has no conditional revision parameter. Composite mutations therefore report confirmed and unknown items and never auto-rollback; correction requires a fresh preflight and confirmation.

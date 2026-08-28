@@ -13,7 +13,7 @@ const transport = new StdioClientTransport({
     POLARION_WRITES_ENABLED: "false"
   }
 });
-const client = new Client({ name: "polarion-mcp-smoke-test", version: "1.2.0" });
+const client = new Client({ name: "polarion-mcp-smoke-test", version: "1.2.1" });
 
 function schemaProperties(tool: unknown): Record<string, unknown> {
   if (!tool || typeof tool !== "object") return {};
@@ -71,7 +71,7 @@ try {
     if (Boolean(annotations.readOnlyHint) !== isRead) {
       throw new Error(`${tool.name} has an incorrect readOnlyHint.`);
     }
-    if (["polarion_delete_work_item", "polarion_remove_work_item_link"].includes(tool.name) && annotations.destructiveHint !== true) {
+    if (["polarion_delete_work_item", "polarion_remove_work_item_link", "polarion_perform_work_item_action", "polarion_batch_workflow", "polarion_manage_work_item_assignee", "polarion_manage_work_item_approval", "polarion_manage_work_item_attachment", "polarion_manage_simulink_trace", "polarion_batch_simulink_trace", "polarion_sync_simulink_trace"].includes(tool.name) && annotations.destructiveHint !== true) {
       throw new Error(`${tool.name} must be marked destructive.`);
     }
   }

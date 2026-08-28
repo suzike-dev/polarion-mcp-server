@@ -70,7 +70,7 @@ test("writes are available by default and optional policy settings can restrict 
     writeProjectIds: ["SANDBOX"],
     writeDocumentLocations: ["Scratch/Disposable"]
   };
-  assert.doesNotThrow(() => requireWriteAccess(guardedConfig, "SANDBOX"));
+  assert.throws(() => requireWriteAccess(guardedConfig, "SANDBOX"), /no provable document location/);
   assert.doesNotThrow(() =>
     requireWriteAccess(guardedConfig, "SANDBOX", "Scratch/Disposable")
   );
