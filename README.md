@@ -1,11 +1,11 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.4.0-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.5.0-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
-一个开源、可安装、带写入防护的 Polarion Model Context Protocol（MCP）服务器。它通过目标 Polarion 安装自带的 SOAP Web Services 读取 LiveDoc、工作项和追踪关系，并在明确确认后执行创建、修改、删除以及追踪关系维护。
+一个开源、可安装、带写入防护的 Polarion Model Context Protocol（MCP）服务器。它通过目标 Polarion 安装自带的 SOAP Web Services 读取 LiveDoc、工作项和追踪关系，并在明确确认后执行创建、修改、删除、评论以及追踪关系维护。
 
 > Windows 提供一键安装和 DPAPI 凭据加密。Linux/macOS 可以使用 Node.js 与环境变量手动运行。仓库不包含任何账号、密码、token、cookie、私有服务器地址、项目 ID 或需求正文。
 
@@ -24,6 +24,8 @@
 | `polarion_query_work_items` | 执行限定到项目的 Lucene 查询 | 无；需要查询权限 |
 | `polarion_list_link_roles` | 读取项目中有效的追踪关系角色 | 无 |
 | `polarion_list_work_item_actions` | 查看当前可执行及不可执行的流程动作与原因 | 无 |
+| `polarion_add_work_item_comment` | 新增顶层评审评论并回读验证 | 新增评论 |
+| `polarion_set_comment_resolved` | 标记评论已解决或重新打开并独立验证 | 修改评论 |
 | `polarion_create_work_item` | 在项目或指定 LiveDoc 中创建工作项 | 创建 |
 | `polarion_update_work_item` | 选择性修改标题、描述、类型或状态 | 修改 |
 | `polarion_add_work_item_link` | 建立两个工作项之间的追踪关系并回读验证 | 修改关系 |
@@ -247,7 +249,7 @@ npm run build
 
 ```powershell
 npm test                 # 严格编译 + 单元/契约测试
-npm run smoke            # MCP 协议和 12 个工具清单
+npm run smoke            # MCP 协议和 14 个工具清单
 npm audit --omit=dev     # 生产依赖漏洞检查
 ```
 
@@ -261,16 +263,16 @@ $env:POLARION_TEST_WORK_ITEM_ID = "REQ-1"
 npm run integration:secure
 ```
 
-真实写入自测与正常编辑采用不同的隔离规则。只有在得到明确授权、确认目标是可丢弃 Sandbox 后才设置：
+真实写入自测与正常编辑采用不同的隔离规则。只有在得到明确授权，并确认允许在目标项目创建和删除脚本自有临时项、绝不把既有内容作为测试数据后才设置：
 
 ```powershell
 $env:POLARION_TEST_PROJECT_ID = "MY_PROJECT"
 $env:POLARION_TEST_SANDBOX_ACK = "ISOLATED_TEMP_ITEMS_ONLY:MY_PROJECT"
-$env:POLARION_CONFIRM_LIVE_WRITE_TEST = "CREATE_UPDATE_LINK_UNLINK_DELETE:MY_PROJECT"
+$env:POLARION_CONFIRM_LIVE_WRITE_TEST = "CREATE_UPDATE_LINK_UNLINK_COMMENT_RESOLVE_DELETE:MY_PROJECT"
 npm run integration:write-self-test
 ```
 
-该测试只创建两条全新的项目级临时 `task`，修改源项、建立并解除临时项之间的关系，最后删除两条临时项。它不会把临时项加入 LiveDoc，也不会修改任何既有工作项；Polarion 仍可能保留测试操作的审计历史。
+该测试只创建两条全新的项目级临时 `task`，修改源项、建立并解除临时项之间的关系、新增临时评论、将评论设为已解决后重新打开，最后删除两条临时项。它不会把临时项加入 LiveDoc，也不会修改任何既有工作项；Polarion 仍可能保留测试操作的审计历史。
 
 ## 已知条件与限制
 

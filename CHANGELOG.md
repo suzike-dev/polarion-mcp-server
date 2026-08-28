@@ -2,6 +2,21 @@
 
 本文件记录项目各版本的重要变更。记录格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.5.0] - 2026-08-28
+
+### 新增
+
+- 新增 `polarion_add_work_item_comment`，在明确指定的既有工作项上新增顶层评审评论，并按返回 URI 回读核对标题和正文。
+- 新增 `polarion_set_comment_resolved`，把评论设置为已解决或重新打开，并通过 `isResolvedComment` 独立验证最终状态。
+- 两个评论写工具均支持可选 `expected_updated` 并发保护和与项目、工作项、评论及目标状态绑定的精确确认字符串。
+
+### 验证
+
+- 单元和 SOAP 契约测试覆盖富文本评论、URI 回读、解决状态回读和过期时间戳拒绝。
+- 强制只读真实环境确认 7 类写工具均在网络变更前拒绝。
+- 隔离写入闭环仅操作新建临时项 `SPE-1017`、`SPE-1018`：完成评论新增、设为已解决、重新打开、关联及解除关联，随后删除两项；独立读取均确认 `unresolvable=true`。
+- 未修改任何既有需求、评论或追踪关系。
+
 ## [0.4.0] - 2026-08-28
 
 ### 新增
@@ -118,6 +133,7 @@
 
 - 完成首个只读 SOAP 概念验证版本。
 
+[0.5.0]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.5.0
 [0.4.0]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.4.0
 [0.3.1]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.3.1
 [0.3.0]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.3.0

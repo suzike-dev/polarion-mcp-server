@@ -252,6 +252,129 @@ export function createServer(): McpServer {
   );
 
   server.registerTool(
+    "polarion_add_work_item_comment",
+    {
+      title: "添加 Polarion 工作项评论",
+      description:
+        "当用户明确要求在某个既有需求或工作项上新增评审意见、说明或讨论记录时使用；只新增顶层评论，不修改工作项字段。执行前必须精确确认 COMMENT:<projectId>:<workItemId>。",
+      inputSchema: z
+        .object({
+          work_item_id: workItemIdSchema,
+          title: z.string().min(1).max(500),
+          content: z.string().min(1).max(50_000),
+          content_type: z.enum(["text/plain", "text/html"]).default("text/html"),
+          expected_updated: z.string().min(1).max(100).optional(),
+          confirmation: z.string().min(1).max(300),
+          project_id: projectIdSchema,
+          polarion_url: polarionUrlSchema,
+          response_format: responseFormatSchema
+        })
+        .strict(),
+      annotations: updateAnnotations
+    },
+    async ({
+      work_item_id,
+      title,
+      content,
+      content_type,
+      expected_updated,
+      confirmation,
+      project_id,
+      polarion_url,
+      response_format
+    }) => {
+      try {
+        const context = resolvePolarionContext(config, {
+          projectId: project_id,
+          polarionUrl: polarion_url,
+          requireExplicit: true
+        });
+        requireWriteConfirmation(confirmation, `COMMENT:${context.projectId}:${work_item_id}`);
+        requireWriteAccess(config, context.projectId);
+        const result = await client.addWorkItemComment({
+          projectId: context.projectId,
+          workItemId: work_item_id,
+          title,
+          content,
+          contentType: content_type,
+          expectedUpdated: expected_updated
+        });
+        const markdown = result.verified
+          ? `已在 ${work_item_id} 新增并回读确认评论 ${result.comment_id ?? result.comment_uri ?? "未知"}。`
+          : `Polarion 已返回新评论 URI，但在 ${work_item_id} 的回读中未确认标题和正文完全一致。`;
+        return {
+          content: [{ type: "text", text: textResult(result, markdown, response_format as ResponseFormat) }],
+          structuredContent: result
+        };
+      } catch (error: unknown) {
+        return errorResult("工作项评论新增", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_set_comment_resolved",
+    {
+      title: "设置 Polarion 评论解决状态",
+      description:
+        "当用户明确要求把某条既有评审评论标记为已解决或重新打开时使用；不会删除评论或修改工作项状态。执行前必须精确确认 RESOLVE_COMMENT:<projectId>:<workItemId>:<commentId>:<true|false>。",
+      inputSchema: z
+        .object({
+          work_item_id: workItemIdSchema,
+          comment_id: z.string().min(1).max(200),
+          resolved: z.boolean(),
+          expected_updated: z.string().min(1).max(100).optional(),
+          confirmation: z.string().min(1).max(500),
+          project_id: projectIdSchema,
+          polarion_url: polarionUrlSchema,
+          response_format: responseFormatSchema
+        })
+        .strict(),
+      annotations: updateAnnotations
+    },
+    async ({
+      work_item_id,
+      comment_id,
+      resolved,
+      expected_updated,
+      confirmation,
+      project_id,
+      polarion_url,
+      response_format
+    }) => {
+      try {
+        const context = resolvePolarionContext(config, {
+          projectId: project_id,
+          polarionUrl: polarion_url,
+          requireExplicit: true
+        });
+        requireWriteConfirmation(
+          confirmation,
+          `RESOLVE_COMMENT:${context.projectId}:${work_item_id}:${comment_id}:${resolved}`
+        );
+        requireWriteAccess(config, context.projectId);
+        const result = await client.setWorkItemCommentResolved({
+          projectId: context.projectId,
+          workItemId: work_item_id,
+          commentId: comment_id,
+          resolved,
+          expectedUpdated: expected_updated
+        });
+        const state = resolved ? "已解决" : "未解决";
+        const markdown = result.verified
+          ? `评论 ${comment_id} 已设置为${state}并完成独立回读验证。`
+          : `Polarion 已执行评论状态请求，但独立回读结果与期望的${state}不一致。`;
+        return {
+          content: [{ type: "text", text: textResult(result, markdown, response_format as ResponseFormat) }],
+          structuredContent: result
+        };
+      } catch (error: unknown) {
+        return errorResult("评论解决状态设置", error);
+      }
+    }
+  );
+
+  server.registerTool(
     "polarion_query_work_items",
     {
       title: "查询 Polarion 工作项",

@@ -44,7 +44,7 @@ const transport = new StdioClientTransport({
   ],
   env: childEnv
 });
-const client = new Client({ name: "polarion-secure-integration-test", version: "0.4.0" });
+const client = new Client({ name: "polarion-secure-integration-test", version: "0.5.0" });
 
 try {
   await client.connect(transport);
@@ -82,6 +82,14 @@ try {
       {
         name: "polarion_remove_work_item_link",
         arguments: { project_id: projectId, source_work_item_id: dummyId, target_work_item_id: targetId, role: "relates_to", confirmation: `UNLINK:${projectId}:${dummyId}:relates_to:${targetId}` }
+      },
+      {
+        name: "polarion_add_work_item_comment",
+        arguments: { project_id: projectId, work_item_id: dummyId, title: "must not be sent", content: "must not be sent", confirmation: `COMMENT:${projectId}:${dummyId}` }
+      },
+      {
+        name: "polarion_set_comment_resolved",
+        arguments: { project_id: projectId, work_item_id: dummyId, comment_id: "comment-1", resolved: true, confirmation: `RESOLVE_COMMENT:${projectId}:${dummyId}:comment-1:true` }
       }
     ] as const;
     guardedWritesRejected = {};

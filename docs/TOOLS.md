@@ -14,7 +14,7 @@ If both project fields are supplied, their project IDs must match.
 
 ## 自动路由原则
 
-工具 description 既描述能力，也描述触发场景。Agent 应先根据用户意图区分：连接诊断、已知 ID 读取、条件查询、文档内盘点、流程动作判断、新建、字段修改、关系角色查询、建立关系、解除关系和永久删除；写操作仍须用户明确提出相应变更并提供精确确认值。
+工具 description 既描述能力，也描述触发场景。Agent 应先根据用户意图区分：连接诊断、已知 ID 读取、条件查询、文档内盘点、流程动作判断、新建、字段修改、新增评论、评论解决状态、关系角色查询、建立关系、解除关系和永久删除；写操作仍须用户明确提出相应变更并提供精确确认值。
 
 ## `polarion_status`
 
@@ -73,6 +73,18 @@ Required fields: explicit project context, `title`, `type`, and `confirmation`. 
 Confirmation must be `CREATE:<projectId>`. If a wiki URL or document location is supplied, creation targets that LiveDoc; otherwise it creates a project-level work item.
 
 触发场景：用户明确要求新增需求、任务或其他工作项；修改已有工作项时不要使用此工具。
+
+## `polarion_add_work_item_comment`
+
+必填字段：明确项目上下文、`work_item_id`、`title`、`content` 和 `confirmation`。`content_type` 可为 `text/plain` 或 `text/html`；`expected_updated` 可选。确认值必须是 `COMMENT:<projectId>:<workItemId>`。
+
+触发场景：用户明确要求在一个既有需求或工作项上新增顶层评审意见、说明或讨论记录。工具不会把普通编辑误当作评论，也不支持删除评论。
+
+## `polarion_set_comment_resolved`
+
+必填字段：明确项目上下文、`work_item_id`、`comment_id`、`resolved` 和 `confirmation`。确认值必须是 `RESOLVE_COMMENT:<projectId>:<workItemId>:<commentId>:<true|false>`。
+
+触发场景：用户明确要求把某条评论标记为已解决，或把已解决评论重新打开。工具不会删除评论，也不会执行工作项状态流转。
 
 ## `polarion_update_work_item`
 

@@ -13,17 +13,19 @@ Write tools require exact confirmation strings:
 
 - `CREATE:<projectId>`
 - `UPDATE:<projectId>:<workItemId>`
+- `COMMENT:<projectId>:<workItemId>`
+- `RESOLVE_COMMENT:<projectId>:<workItemId>:<commentId>:<true|false>`
 - `LINK:<projectId>:<sourceId>:<role>:<targetId>`
 - `UNLINK:<projectId>:<sourceId>:<role>:<targetId>`
 - `DELETE:<projectId>:<workItemId>`
 
 The server rejects missing or mismatched confirmations before issuing a write request. Writes never silently fall back to the configured default project.
 
-Create, update, and delete are normal MCP capabilities. An administrator can explicitly set `POLARION_WRITES_ENABLED=false` to make a deployment read-only. `POLARION_WRITE_PROJECT_IDS` and `POLARION_WRITE_DOCUMENT_LOCATIONS` are optional restrictions: an empty list does not restrict normal editing, while a configured list allows only matching targets.
+Create, update, comment, trace-link maintenance, and delete are normal MCP capabilities. An administrator can explicitly set `POLARION_WRITES_ENABLED=false` to make a deployment read-only. `POLARION_WRITE_PROJECT_IDS` and `POLARION_WRITE_DOCUMENT_LOCATIONS` are optional restrictions: an empty list does not restrict normal editing, while a configured list allows only matching targets.
 
-This runtime policy is separate from test isolation. Authenticated read tests force a read-only child process. The live write self-test requires `POLARION_TEST_SANDBOX_ACK=ISOLATED_TEMP_ITEMS_ONLY:<projectId>` plus the exact create-update-link-unlink-delete confirmation. It may create and delete only its own new project-level temporary items and must never mutate existing formal requirements.
+This runtime policy is separate from test isolation. Authenticated read tests force a read-only child process. The live write self-test requires `POLARION_TEST_SANDBOX_ACK=ISOLATED_TEMP_ITEMS_ONLY:<projectId>` plus the exact create-update-link-unlink-comment-resolve-delete confirmation. It may create, comment on, and delete only its own new project-level temporary items and must never mutate existing formal requirements.
 
-Updates, deletes, link additions, and link removals accept `expected_updated`. If the current source timestamp differs, the operation is rejected before sending a mutation. Create/update operations compare requested fields with an independent readback; link operations use the target item's dedicated backlink API to verify the exact source URI and role after mutation.
+Updates, deletes, link additions, link removals, comment additions, and comment-state changes accept `expected_updated`. If the current source timestamp differs, the operation is rejected before sending a mutation. Create/update operations compare requested fields with an independent readback; link operations use the target item's dedicated backlink API; comment creation checks the returned URI and content, while comment-state changes use `isResolvedComment`.
 
 ## Credential storage
 

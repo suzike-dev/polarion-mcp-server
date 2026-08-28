@@ -27,9 +27,9 @@ if (process.env.POLARION_TEST_SANDBOX_ACK !== `ISOLATED_TEMP_ITEMS_ONLY:${projec
     `Set POLARION_TEST_SANDBOX_ACK=ISOLATED_TEMP_ITEMS_ONLY:${projectId} only after confirming the test may create and delete new project-level temporary items without touching existing requirements.`
   );
 }
-if (process.env.POLARION_CONFIRM_LIVE_WRITE_TEST !== `CREATE_UPDATE_LINK_UNLINK_DELETE:${projectId}`) {
+if (process.env.POLARION_CONFIRM_LIVE_WRITE_TEST !== `CREATE_UPDATE_LINK_UNLINK_COMMENT_RESOLVE_DELETE:${projectId}`) {
   throw new Error(
-    `Set POLARION_CONFIRM_LIVE_WRITE_TEST=CREATE_UPDATE_LINK_UNLINK_DELETE:${projectId} after explicit approval.`
+    `Set POLARION_CONFIRM_LIVE_WRITE_TEST=CREATE_UPDATE_LINK_UNLINK_COMMENT_RESOLVE_DELETE:${projectId} after explicit approval.`
   );
 }
 
@@ -59,7 +59,7 @@ function newClient(): { client: Client; transport: StdioClientTransport } {
     env: childEnv
   });
   return {
-    client: new Client({ name: "polarion-live-write-self-test", version: "0.4.0" }),
+    client: new Client({ name: "polarion-live-write-self-test", version: "0.5.0" }),
     transport
   };
 }
@@ -185,6 +185,59 @@ try {
   );
   if (unlinked.verified !== true) throw new Error("Trace-link removal readback verification failed.");
 
+  const comment = structured(
+    await connection.client.callTool({
+      name: "polarion_add_work_item_comment",
+      arguments: {
+        project_id: projectId,
+        work_item_id: workItemId,
+        title: "MCP SELF-TEST review comment",
+        content: "Temporary isolated comment used only to verify add and resolve operations.",
+        content_type: "text/plain",
+        confirmation: `COMMENT:${projectId}:${workItemId}`,
+        response_format: "json"
+      }
+    })
+  );
+  const commentId = typeof comment.comment_id === "string" ? comment.comment_id : undefined;
+  if (comment.verified !== true || !commentId) {
+    throw new Error("Comment add readback verification failed.");
+  }
+
+  const resolvedComment = structured(
+    await connection.client.callTool({
+      name: "polarion_set_comment_resolved",
+      arguments: {
+        project_id: projectId,
+        work_item_id: workItemId,
+        comment_id: commentId,
+        resolved: true,
+        confirmation: `RESOLVE_COMMENT:${projectId}:${workItemId}:${commentId}:true`,
+        response_format: "json"
+      }
+    })
+  );
+  if (resolvedComment.verified !== true || resolvedComment.resolved !== true) {
+    throw new Error("Comment resolve readback verification failed.");
+  }
+
+  const reopenedComment = structured(
+    await connection.client.callTool({
+      name: "polarion_set_comment_resolved",
+      arguments: {
+        project_id: projectId,
+        work_item_id: workItemId,
+        comment_id: commentId,
+        resolved: false,
+        confirmation: `RESOLVE_COMMENT:${projectId}:${workItemId}:${commentId}:false`,
+        response_format: "json"
+      }
+    })
+  );
+  if (reopenedComment.verified !== true || reopenedComment.resolved !== false) {
+    throw new Error("Comment reopen readback verification failed.");
+  }
+
   await deleteTemporary(connection.client, targetWorkItemId);
   deletedIds.add(targetWorkItemId);
   await deleteTemporary(connection.client, workItemId);
@@ -207,6 +260,9 @@ try {
         updated: true,
         linked: true,
         unlinked: true,
+        commented: true,
+        comment_resolved: true,
+        comment_reopened: true,
         deleted: true
       },
       null,

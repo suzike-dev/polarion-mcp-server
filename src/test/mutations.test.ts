@@ -293,3 +293,77 @@ test("listLinkRoles reads the project's configured work-item link role enumerati
   assert.match(requests[1] ?? "", /<svc:projectID>PROJECT<\/svc:projectID>/);
   assert.match(requests[1] ?? "", /<svc:enumID>workitem-link-role<\/svc:enumID>/);
 });
+
+test("addWorkItemComment sends rich text and verifies the returned comment URI", async () => {
+  const requests: string[] = [];
+  const current = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:wi"><id>REQ-1</id><updated>2026-08-28T01:00:00Z</updated></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const readback = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:wi"><id>REQ-1</id><comments><id>comment-1</id><title>评审意见</title><text><type>text/html</type><content>请补充边界条件</content></text><resolved>false</resolved><uri>subterra:comment-1</uri></comments></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const client = fakeClient(
+    [
+      response("<logInResponse/>", true),
+      response(current),
+      response("<addCommentResponse><addCommentReturn>subterra:comment-1</addCommentReturn></addCommentResponse>"),
+      response(readback)
+    ],
+    requests
+  );
+
+  const result = await client.addWorkItemComment({
+    projectId: "PROJECT",
+    workItemId: "REQ-1",
+    title: "评审意见",
+    content: "请补充边界条件",
+    contentType: "text/html",
+    expectedUpdated: "2026-08-28T01:00:00Z"
+  });
+  assert.equal(result.verified, true);
+  assert.equal(result.comment_id, "comment-1");
+  assert.match(requests[2] ?? "", /<svc:addComment>/);
+  assert.match(requests[2] ?? "", /<svc:parentObjectUri>subterra:wi<\/svc:parentObjectUri>/);
+  assert.match(requests[2] ?? "", /<typ:type>text\/html<\/typ:type>/);
+  assert.match(requests[2] ?? "", /<typ:content>请补充边界条件<\/typ:content>/);
+});
+
+test("setWorkItemCommentResolved verifies the resolved state with the dedicated read API", async () => {
+  const requests: string[] = [];
+  const current = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:wi"><id>REQ-1</id><comments><id>comment-1</id><uri>subterra:comment-1</uri><resolved>false</resolved></comments></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const client = fakeClient(
+    [
+      response("<logInResponse/>", true),
+      response(current),
+      response("<setResolvedCommentResponse/>"),
+      response("<isResolvedCommentResponse><isResolvedCommentReturn>true</isResolvedCommentReturn></isResolvedCommentResponse>")
+    ],
+    requests
+  );
+
+  const result = await client.setWorkItemCommentResolved({
+    projectId: "PROJECT",
+    workItemId: "REQ-1",
+    commentId: "comment-1",
+    resolved: true
+  });
+  assert.equal(result.verified, true);
+  assert.equal(result.resolved, true);
+  assert.match(requests[2] ?? "", /<svc:setResolvedComment>/);
+  assert.match(requests[2] ?? "", /<svc:commentURI>subterra:comment-1<\/svc:commentURI>/);
+  assert.match(requests[3] ?? "", /<svc:isResolvedComment>/);
+});
+
+test("comment mutation rejects a stale work-item timestamp before network mutation", async () => {
+  const requests: string[] = [];
+  const current = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:wi"><id>REQ-1</id><updated>2026-08-28T01:00:00Z</updated></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const client = fakeClient([response("<logInResponse/>", true), response(current)], requests);
+  await assert.rejects(
+    () => client.addWorkItemComment({
+      projectId: "PROJECT",
+      workItemId: "REQ-1",
+      title: "评审意见",
+      content: "正文",
+      contentType: "text/plain",
+      expectedUpdated: "2026-08-27T01:00:00Z"
+    }),
+    /changed since it was read/
+  );
+  assert.doesNotMatch(requests.join("\n"), /<svc:addComment>/);
+});

@@ -13,7 +13,7 @@ const transport = new StdioClientTransport({
     POLARION_WRITES_ENABLED: "false"
   }
 });
-const client = new Client({ name: "polarion-mcp-smoke-test", version: "0.4.0" });
+const client = new Client({ name: "polarion-mcp-smoke-test", version: "0.5.0" });
 
 function schemaProperties(tool: unknown): Record<string, unknown> {
   if (!tool || typeof tool !== "object") return {};
@@ -28,6 +28,7 @@ try {
   const tools = await client.listTools();
   const names = tools.tools.map((tool) => tool.name).sort();
   const expected = [
+    "polarion_add_work_item_comment",
     "polarion_add_work_item_link",
     "polarion_create_work_item",
     "polarion_delete_work_item",
@@ -38,6 +39,7 @@ try {
     "polarion_list_work_item_actions",
     "polarion_query_work_items",
     "polarion_remove_work_item_link",
+    "polarion_set_comment_resolved",
     "polarion_status",
     "polarion_update_work_item"
   ];
@@ -50,7 +52,7 @@ try {
     }
     const annotations = tool.annotations;
     if (!annotations) throw new Error(`${tool.name} is missing MCP annotations.`);
-    const isRead = !["create", "update", "delete", "add_", "remove_"].some((verb) =>
+    const isRead = !["create", "update", "delete", "add_", "remove_", "set_"].some((verb) =>
       tool.name.includes(verb)
     );
     if (Boolean(annotations.readOnlyHint) !== isRead) {

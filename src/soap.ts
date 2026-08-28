@@ -1,6 +1,7 @@
 import { XMLParser } from "fast-xml-parser";
 import { credentialsConfigured } from "./config.js";
 import type {
+  CommentMutationResult,
   ConnectionStatus,
   PolarionConfig,
   PolarionApproval,
@@ -586,6 +587,93 @@ export class PolarionSoapClient {
       current_status: item.status,
       available: asArray(unwrapSoapReturn(availableXml, "getAvailableActionsReturn")).map(normalizeWorkflowAction),
       unavailable: asArray(unwrapSoapReturn(unavailableXml, "getUnavailableActionsReturn")).map(normalizeWorkflowAction)
+    };
+  }
+
+  public async addWorkItemComment(input: {
+    projectId: string;
+    workItemId: string;
+    title: string;
+    content: string;
+    contentType: "text/plain" | "text/html";
+    expectedUpdated?: string | undefined;
+  }): Promise<CommentMutationResult> {
+    const item = await this.getWorkItem(input.projectId, input.workItemId);
+    if (!item.uri) throw new Error(`Work item '${input.workItemId}' did not return a URI.`);
+    if (input.expectedUpdated !== undefined && item.updated !== input.expectedUpdated) {
+      throw new Error(
+        `Work item '${input.workItemId}' changed since it was read (expected updated=${input.expectedUpdated}, actual=${item.updated ?? "unknown"}).`
+      );
+    }
+    const xml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "addComment",
+      `<svc:parentObjectUri>${escapeXml(item.uri)}</svc:parentObjectUri>` +
+        `<svc:title>${escapeXml(input.title)}</svc:title>` +
+        `<svc:content><typ:type>${escapeXml(input.contentType)}</typ:type>` +
+        `<typ:content>${escapeXml(input.content)}</typ:content><typ:contentLossy>false</typ:contentLossy></svc:content>`
+    );
+    const commentUri = stringValue(unwrapSoapReturn(xml, "addCommentReturn"));
+    if (!commentUri) throw new Error("Polarion added the comment but did not return its URI.");
+    const readback = await this.getWorkItem(input.projectId, input.workItemId);
+    const comment = readback.comments.find((entry) => entry.uri === commentUri);
+    const verified = Boolean(
+      comment && comment.title === input.title && comment.text === input.content
+    );
+    return {
+      operation: "add_comment",
+      project_id: input.projectId,
+      work_item_id: input.workItemId,
+      comment_id: comment?.id,
+      comment_uri: commentUri,
+      executed: true,
+      verified,
+      comment
+    };
+  }
+
+  public async setWorkItemCommentResolved(input: {
+    projectId: string;
+    workItemId: string;
+    commentId: string;
+    resolved: boolean;
+    expectedUpdated?: string | undefined;
+  }): Promise<CommentMutationResult> {
+    const item = await this.getWorkItem(input.projectId, input.workItemId);
+    if (input.expectedUpdated !== undefined && item.updated !== input.expectedUpdated) {
+      throw new Error(
+        `Work item '${input.workItemId}' changed since it was read (expected updated=${input.expectedUpdated}, actual=${item.updated ?? "unknown"}).`
+      );
+    }
+    const comment = item.comments.find((entry) => entry.id === input.commentId);
+    if (!comment?.uri) {
+      throw new Error(`Comment '${input.commentId}' was not found on work item '${input.workItemId}'.`);
+    }
+    await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "setResolvedComment",
+      `<svc:commentURI>${escapeXml(comment.uri)}</svc:commentURI>` +
+        `<svc:resolved>${input.resolved}</svc:resolved>`
+    );
+    const verificationXml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "isResolvedComment",
+      `<svc:commentURI>${escapeXml(comment.uri)}</svc:commentURI>`
+    );
+    const resolved = booleanValue(unwrapSoapReturn(verificationXml, "isResolvedCommentReturn"));
+    return {
+      operation: "set_comment_resolved",
+      project_id: input.projectId,
+      work_item_id: input.workItemId,
+      comment_id: input.commentId,
+      comment_uri: comment.uri,
+      resolved,
+      executed: true,
+      verified: resolved === input.resolved,
+      comment: { ...comment, resolved }
     };
   }
 

@@ -9,12 +9,15 @@ This matrix distinguishes implementation coverage from behavior that depends on 
 | `polarion_list_document_requirements` | Yes | Yes | Document work-item list verified | Complete |
 | `polarion_get_work_item` | Yes | Yes | Work-item readback verified | Complete |
 | Work-item attachments and custom fields | Yes | Yes | Non-empty live metadata verified on `SPE-520` | Complete |
-| Work-item comments and approvals | Yes | Yes | Live project has no non-empty queryable sample | Partial |
+| Work-item comments | Yes | Yes | Isolated add, readback, resolve, and reopen verified | Complete |
+| Work-item approvals | Yes | Yes | Live project has no non-empty queryable sample | Partial |
 | `polarion_list_work_item_actions` | Yes | Yes | Two available actions read from `SPE-520` | Complete |
 | `polarion_query_work_items` | Yes | Yes | Live query, real count, and offset window verified | Complete |
 | `polarion_list_link_roles` | Yes | Yes | 16 configured roles read from live server | Complete |
 | `polarion_create_work_item` (project-level) | Yes | Yes | Reversible live test verified | Complete |
 | `polarion_update_work_item` | Yes | Yes | Title update and readback verified | Complete |
+| `polarion_add_work_item_comment` | Yes | Yes | Isolated temporary-item comment readback verified | Complete |
+| `polarion_set_comment_resolved` | Yes | Yes | Resolve and reopen independently verified | Complete |
 | `polarion_add_work_item_link` | Yes | Yes | Isolated temporary-item link and backlink readback verified | Complete |
 | `polarion_remove_work_item_link` | Yes | Yes | Isolated temporary-item unlink and absence readback verified | Complete |
 | `polarion_delete_work_item` | Yes | Yes | Deleted tombstone verified with `unresolvable=true` | Complete |
