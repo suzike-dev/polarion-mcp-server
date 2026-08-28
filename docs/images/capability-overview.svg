@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1560" viewBox="0 0 1600 1560" role="img" aria-labelledby="title desc">
-  <title id="title">Polarion MCP v1.2.4 业务场景与二十七项能力全景</title>
+  <title id="title">Polarion MCP v1.2.5 业务场景与二十七项能力全景</title>
   <desc id="desc">突出展示在 Polarion 需求文档中新增、编辑和删除工作项，并如实标注测试用例自动编写的当前边界，再逐项说明二十七个 MCP 工具。</desc>
   <defs>
     <linearGradient id="background" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#020617"/><stop offset="1" stop-color="#0b1224"/></linearGradient>
@@ -10,7 +10,7 @@
   <rect width="1600" height="1560" rx="30" fill="url(#background)"/>
   <rect width="1600" height="1560" rx="30" fill="url(#grid)" opacity=".34"/>
   <g font-family="Segoe UI,Microsoft YaHei,sans-serif">
-    <circle cx="66" cy="56" r="6" fill="#34d399"/><text x="86" y="64" fill="#a7f3d0" font-size="16" font-weight="700">PRIVATE · MCP · v1.2.4</text>
+    <circle cx="66" cy="56" r="6" fill="#34d399"/><text x="86" y="64" fill="#a7f3d0" font-size="16" font-weight="700">PRIVATE · MCP · v1.2.5</text>
     <text x="60" y="116" fill="#f8fafc" font-size="42" font-weight="800">Polarion MCP · 业务场景与 27 项能力</text>
     <text x="60" y="150" fill="#94a3b8" font-size="17">先回答“能帮我完成什么工作”，再逐项说明对应工具；已支持与部分支持严格分开</text>
     <g filter="url(#shadow)">

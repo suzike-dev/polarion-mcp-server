@@ -1,11 +1,21 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.2.4-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.5-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
-一个可安装、带写入防护的私有 Polarion Model Context Protocol（MCP）服务器。它通过目标 Polarion 安装自带的 SOAP Web Services 打通需求、人员、审批、附件、历史、基线、工作流和追踪关系，并提供 Polarion ↔ Simulink 外置追踪桥接能力。
+这是一个面向需求工程、评审治理和模型追踪场景的私有 Polarion Model Context Protocol（MCP）服务器。安装到 Codex、Claude 或其他兼容 MCP 的 Agent Host 后，用户可以直接用自然语言读取、分析和维护 Polarion 项目内容；服务端通过目标 Polarion 自带的 SOAP Web Services 工作，不抓取网页、不读取浏览器 Cookie，也不绕过 Polarion 账号本身的项目权限和审计机制。
+
+在读取与分析方面，它可以读取 LiveDoc 信息和正文、分页列出文档需求、查看单个工作项的字段与关系、按条件查询项目工作项，并获取当前用户、项目成员、允许负责人、评论、审批、附件、字段变更历史、项目基线、可执行工作流动作和追踪关系角色。这些能力可以用于需求盘点、评审准备、变更影响分析、状态核查、追踪缺口检查和审计证据整理。
+
+在写入与治理方面，它支持在项目级或指定 Polarion LiveDoc 中创建需求、任务等工作项，选择性修改已有工作项的标题、描述、类型和状态，以及在精确确认后删除指定工作项；同时支持新增和解决评论、维护负责人和审批状态、上传更新或删除附件、执行单项或批量工作流，以及建立或解除工作项之间的语义追踪关系。写入是正常业务能力，并非默认关闭；管理员仍可通过只读模式、项目白名单和文档白名单进一步限制部署范围。
+
+所有写操作共用一套防误操作机制：必须显式指定项目或 Polarion 页面上下文，提供与目标对象绑定的精确确认值；批量操作使用预览摘要绑定实际执行清单；支持时可提供 `expected_updated` 做写前漂移检查；执行后重新读取目标字段、状态、关系或对象存在性，验证服务器最终结果。凭据不进入仓库或 `config.toml`，Windows 安装流程使用 DPAPI 绑定当前用户加密；升级测试使用隔离临时工作项和临时模型，不拿既有正式需求做写入试验。
+
+对于 MATLAB/Simulink，它提供 Polarion ↔ Simulink 外置追踪桥接：可以给单个工作项维护安全模型导航链接，最多批量处理 100 条映射，也可以根据声明式清单识别需要新增、删除、变更或人工处理的冲突。配套 MATLAB helpers 支持 ReqIF/ReqIFZ 引用需求导入、模型元素 `Implement` 链接、Simulink Test 用例 `Verify` 链接、覆盖审计、清单导出和追踪矩阵；链接保存在外部 `.slmx` 中，避免为了追踪改写正式 `.slx`。集成测试覆盖 MATLAB R2023b 和 R2025b，自动发现时优先 R2023b。
+
+当前边界也明确保留：基于需求自动编写测试用例仍为部分支持。Agent 可以生成标题和描述，并使用通用创建工具写成项目允许的 `testcase` 工作项，但结构化测试步骤、自定义测试字段以及需求到用例的一键批量生成和追踪尚未作为专用 MCP 能力打通。
 
 > Windows 提供一键安装和 DPAPI 凭据加密。Linux/macOS 可以使用 Node.js 与环境变量手动运行。仓库不包含任何账号、密码、token、cookie、私有服务器地址、项目 ID 或需求正文。
 
