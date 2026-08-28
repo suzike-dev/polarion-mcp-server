@@ -44,7 +44,13 @@
 | `polarion_manage_simulink_trace` | Yes | Yes | 临时项完成超链接新增、回读、解除和消失确认 | Complete |
 | Simulink 外置链接 `~mdl.slmx` | MATLAB/Requirements Toolbox | Simulink Agentic Toolkit | 隔离模型生成并回读 1 条链接，外置文件存在 | Complete |
 | 正式 `TMS_SenCorr.slx` 只读打开 | N/A | Simulink Agentic Toolkit | 读取 123 个容器、116 输入/88 输出；未保存模型 | Complete |
-| Polarion ReqIF 引用需求导入 | 官方产品能力已确认 | N/A | 未取得项目 ReqIF/ReqIFZ 工件 | Conditional |
+| 正式项目 Polarion ReqIF 引用需求导入 | 官方产品能力已确认 | N/A | 未取得正式项目 ReqIF/ReqIFZ 工件 | Conditional |
+| `polarion_batch_simulink_trace` | Yes | Yes | `SPE-1037` 完成摘要预检、新增/解除和回读 | Complete |
+| Polarion 模板 ReqIF 导出/引用导入 | MATLAB/Requirements Toolbox | MATLAB MCP | 隔离 ReqIF 导出后成功导入 1 条引用需求 | Complete |
+| 模型元素 `Implement` 链接 | MATLAB/Requirements Toolbox | Simulink Agentic Toolkit | 隔离模型块建立并审计到 1 条实现链接 | Complete |
+| Simulink Test `Verify` 链接 | MATLAB/Simulink Test | MATLAB MCP | 隔离 Test Manager 用例建立并审计到 1 条验证链接 | Complete |
+| 追踪矩阵 | MATLAB/Requirements Toolbox | MATLAB MCP | 需求集、模型和测试工件矩阵成功打开 | Complete |
+| 正式项目 ReqIF 导入与批量映射 | 实现完成 | N/A | 尚未收到正式 ReqIF/ReqIFZ 和人工批准映射清单 | Conditional |
 
 ## 状态定义
 

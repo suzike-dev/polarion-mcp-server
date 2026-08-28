@@ -1,5 +1,27 @@
 # 变更记录
 
+## 1.1.0 - 2026-08-28
+
+### 为什么升级
+
+- v1.0 已解决 Polarion 与 Simulink 的点击导航，但 URL 直链不足以支撑 Requirements Toolbox 的实现状态、验证状态和追踪矩阵。
+- 正式批量关联必须确保“预览过的映射清单”和“实际执行的映射清单”完全相同，不能只按数量确认。
+
+### 改了什么
+
+- 新增 `polarion_batch_simulink_trace`，MCP 工具扩展为 26 个。最多处理 100 条映射，预检会读取每个工作项、核对既有超链接并生成 16 位 SHA-256 摘要；执行确认绑定项目、操作、数量和摘要。
+- 新增 `polarionImportReqIF.m`：把 Polarion ReqIF/ReqIFZ 作为外部权威引用需求导入，可选映射文件、Profile Mapping 和关联导入。
+- 新增 `polarionLinkRequirementArtifacts.m`：模型元素以 `Implement`、Simulink Test 用例以 `Verify` 关联同一需求，并保存对应 LinkSet。
+- 新增 `polarionAuditTraceability.m`：逐条统计实现/验证链接，输出缺失实现和缺失验证的需求 ID。
+- 新增 `polarionGenerateTraceabilityMatrix.m`：按需求集、模型和测试工件打开 Requirements Toolbox 追踪矩阵。
+
+### 测试与现场证据
+
+- MATLAB R2025b 隔离闭环成功：生成需求集、按 Polarion 模板导出 ReqIF、重新导入 1 条引用需求、创建隔离模型和 Simulink Test 用例、建立 1 条 `Implement` 与 1 条 `Verify` 链接、审计计数均为 1、追踪矩阵成功打开，随后临时目录完整删除。
+- 新增摘要稳定性测试；单元/契约测试为 40/40，MCP smoke 覆盖 26 个工具。
+- 真实只读进程确认新增批量写工具在网络写入前被策略拒绝。
+- 真实隔离 Polarion 临时项 `SPE-1037`、`SPE-1038` 完成批量 Simulink 追踪预检、摘要确认、新增、回读、解除和消失确认；两项均删除并独立确认 `unresolvable=true`、`live_object=false`。
+
 ## 1.0.0 - 2026-08-28
 
 ### 为什么升级

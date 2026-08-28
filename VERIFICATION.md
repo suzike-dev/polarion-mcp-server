@@ -1,7 +1,16 @@
 # 发布验证记录
 
-版本：1.0.0
+版本：1.1.0
 日期：2026-08-28
+
+## v1.1.0 ReqIF—模型—测试追踪闭环
+
+- MATLAB R2025b、Requirements Toolbox、Simulink Test、MATLAB MCP 与 Simulink Agentic Toolkit 全部实际调用。
+- 隔离数据链：1 条编辑需求 → Polarion 模板 ReqIF → 1 条引用需求 → 隔离模型块 `Implement` → 隔离 Test Manager 用例 `Verify` → 追踪审计 → 追踪矩阵。
+- 回读结果：`REQIF_IMPORTED=1`、`IMPLEMENT_LINK=1`、`VERIFY_LINK=1`、`AUDIT_IMPL=1`、`AUDIT_VERIFY=1`、`MATRIX_OPENED=1`、`CLEANED=1`。
+- `polarion_batch_simulink_trace` 的映射规范化和摘要稳定性加入单元测试；40/40 通过，26 工具 smoke 通过。
+- 真实只读进程对 14 类写工具执行网络前拒绝验证；新增批量追踪工具未向正式对象发送写请求。
+- 真实隔离项 `SPE-1037`、`SPE-1038` 完成摘要预检、批量新增/解除和回读，随后删除；独立复核均为 `unresolvable=true`、`live_object=false`。
 
 ## v1.0.0 全量能力闭环
 

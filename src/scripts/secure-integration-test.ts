@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -44,7 +45,7 @@ const transport = new StdioClientTransport({
   ],
   env: childEnv
 });
-const client = new Client({ name: "polarion-secure-integration-test", version: "1.0.0" });
+const client = new Client({ name: "polarion-secure-integration-test", version: "1.1.0" });
 
 try {
   await client.connect(transport);
@@ -66,6 +67,8 @@ try {
   if (projectId) {
     const dummyId = "MCP-NOT-A-REAL-WI";
     const targetId = "MCP-NOT-A-REAL-TARGET";
+    const traceEntry = { work_item_id: dummyId, url: "https://example.invalid/model", role: "implements" };
+    const traceDigest = createHash("sha256").update(JSON.stringify({ project_id: projectId, operation: "add", entries: [traceEntry] })).digest("hex").slice(0, 16);
     const mutations = [
       {
         name: "polarion_create_work_item",
@@ -118,6 +121,10 @@ try {
       {
         name: "polarion_batch_workflow",
         arguments: { project_id: projectId, work_item_ids: [dummyId], action_id: 1, execute: true, confirmation: `BATCH_WORKFLOW:${projectId}:1:1` }
+      },
+      {
+        name: "polarion_batch_simulink_trace",
+        arguments: { project_id: projectId, operation: "add", entries: [traceEntry], execute: true, confirmation: `BATCH_SIMULINK_TRACE:${projectId}:add:1:${traceDigest}` }
       }
     ] as const;
     guardedWritesRejected = {};

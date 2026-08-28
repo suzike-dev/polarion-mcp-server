@@ -59,7 +59,7 @@ function newClient(): { client: Client; transport: StdioClientTransport } {
     env: childEnv
   });
   return {
-    client: new Client({ name: "polarion-live-write-self-test", version: "1.0.0" }),
+    client: new Client({ name: "polarion-live-write-self-test", version: "1.1.0" }),
     transport
   };
 }
@@ -289,9 +289,15 @@ try {
 
   const simulinkUrl = `https://example.invalid/simulink/isolated/${timestamp}`;
   for (const operation of ["add", "remove"] as const) {
+    const entries = [{ work_item_id: workItemId, url: simulinkUrl, ...(operation === "add" ? { role: "implements" } : {}) }];
+    const preview = structured(await connection.client.callTool({
+      name: "polarion_batch_simulink_trace",
+      arguments: { project_id: projectId, operation, entries, execute: false, response_format: "json" }
+    }));
+    if (preview.ready !== true || typeof preview.confirmation_required !== "string") throw new Error(`Simulink trace ${operation} preflight failed.`);
     const result = structured(await connection.client.callTool({
-      name: "polarion_manage_simulink_trace",
-      arguments: { project_id: projectId, work_item_id: workItemId, operation, url: simulinkUrl, ...(operation === "add" ? { role: "implements" } : {}), confirmation: `SIMULINK_TRACE:${projectId}:${workItemId}:${operation}:${simulinkUrl}`, response_format: "json" }
+      name: "polarion_batch_simulink_trace",
+      arguments: { project_id: projectId, operation, entries, execute: true, confirmation: preview.confirmation_required, response_format: "json" }
     }));
     if (result.verified !== true) throw new Error(`Simulink trace ${operation} readback verification failed.`);
   }

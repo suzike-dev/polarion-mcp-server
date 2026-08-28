@@ -20,6 +20,7 @@ import {
 } from "./format.js";
 import { PolarionSoapClient } from "./soap.js";
 import type { PaginatedWorkItems, ResponseFormat } from "./types.js";
+import { normalizeTraceEntries, traceBatchDigest } from "./trace.js";
 
 const config = loadConfig();
 const client = new PolarionSoapClient(config);
@@ -1102,6 +1103,59 @@ export function createServer(): McpServer {
         const data = { project_id: context.projectId, action_id, execute: true, count: results.length, verified: results.every((entry) => entry.verified), results };
         return { content: [{ type: "text", text: textResult(data, `批量工作流已执行 ${results.length} 项，${data.verified ? "全部回读通过" : "存在回读不一致"}。`, response_format as ResponseFormat) }], structuredContent: data };
       } catch (error: unknown) { return errorResult("批量工作流", error); }
+    }
+  );
+
+  server.registerTool(
+    "polarion_batch_simulink_trace",
+    {
+      title: "预检或批量维护 Simulink 追踪",
+      description: "当用户已经形成需求—模型/测试映射清单，要在正式写入前批量预检，或经确认后批量建立/解除 Polarion 侧 Simulink 追踪入口时使用；预检会返回绑定清单内容的摘要，执行确认必须包含该摘要。",
+      inputSchema: z.object({
+        operation: z.enum(["add", "remove"]),
+        entries: z.array(z.object({ work_item_id: workItemIdSchema, url: z.url().max(4000), role: z.string().min(1).max(100).optional() }).strict()).min(1).max(100),
+        execute: z.boolean().default(false),
+        confirmation: z.string().max(500).optional(),
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: updateAnnotations
+    },
+    async ({ operation, entries, execute, confirmation, project_id, polarion_url, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url, requireExplicit: execute });
+        const normalized = normalizeTraceEntries(entries);
+        if (operation === "add" && normalized.some((entry) => !entry.role)) throw new Error("Every add entry must provide a hyperlink role.");
+        const digest = traceBatchDigest(context.projectId, operation, normalized);
+        if (execute) {
+          requireWriteConfirmation(confirmation ?? "", `BATCH_SIMULINK_TRACE:${context.projectId}:${operation}:${normalized.length}:${digest}`);
+          requireWriteAccess(config, context.projectId);
+        }
+        const preflight = [];
+        for (const entry of normalized) {
+          const item = await client.getWorkItem(context.projectId, entry.work_item_id);
+          const existing = item.hyperlinks.find((link) => link.uri === entry.url);
+          preflight.push({ ...entry, work_item_exists: item.unresolvable !== true && item.id === entry.work_item_id, already_present: Boolean(existing), existing_role: existing?.role });
+        }
+        const blocked = preflight.filter((entry) => !entry.work_item_exists || (operation === "add" && entry.already_present && entry.existing_role !== entry.role));
+        const confirmationRequired = `BATCH_SIMULINK_TRACE:${context.projectId}:${operation}:${normalized.length}:${digest}`;
+        if (!execute) {
+          const data = { project_id: context.projectId, operation, execute: false, digest, confirmation_required: confirmationRequired, ready: blocked.length === 0, preflight };
+          return { content: [{ type: "text", text: textResult(data, `Simulink 批量追踪预检：${normalized.length - blocked.length}/${normalized.length} 项就绪；确认摘要 ${digest}。`, response_format as ResponseFormat) }], structuredContent: data };
+        }
+        if (blocked.length > 0) throw new Error(`Batch trace preflight failed for ${blocked.length} entries. No hyperlink mutation was executed.`);
+        const results = [];
+        for (const entry of preflight) {
+          if ((operation === "add" && entry.already_present) || (operation === "remove" && !entry.already_present)) {
+            results.push({ ...entry, executed: false, verified: true, no_op: true });
+          } else {
+            results.push(await client.manageHyperlink({ projectId: context.projectId, workItemId: entry.work_item_id, operation, url: entry.url, role: entry.role || undefined }));
+          }
+        }
+        const data = { project_id: context.projectId, operation, execute: true, digest, count: results.length, verified: results.every((entry) => entry.verified === true), results };
+        return { content: [{ type: "text", text: textResult(data, `Simulink 批量追踪已处理 ${results.length} 项，${data.verified ? "全部回读通过" : "存在回读不一致"}。`, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) { return errorResult("Simulink 批量追踪", error); }
     }
   );
 

@@ -1,7 +1,7 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.0.0-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.1.0-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
@@ -24,7 +24,7 @@
 | 证据与审计 | `polarion_manage_work_item_attachment`、`polarion_get_work_item_history`、`polarion_query_baselines` | 附件、字段历史和基线 |
 | 工作流 | `polarion_list_work_item_actions`、`polarion_perform_work_item_action`、`polarion_batch_workflow` | 单项及最多 50 项全量预检后批量流转 |
 | 追踪关系 | `polarion_list_link_roles`、`polarion_add_work_item_link`、`polarion_remove_work_item_link` | 工作项间语义追踪 |
-| Simulink | `polarion_manage_simulink_trace` + `matlab/*.m` | Polarion 超链接与模型侧外置 `.slmx` 双向入口 |
+| Simulink | `polarion_manage_simulink_trace`、`polarion_batch_simulink_trace` + `matlab/*.m` | 单项/批量追踪、ReqIF、模型实现、测试验证和矩阵 |
 | 生命周期 | `polarion_create_work_item`、`polarion_update_work_item`、`polarion_delete_work_item` | 创建、选择性修改与删除 |
 
 每个 MCP 工具的 description 同时写明“能做什么”和“什么用户诉求下应调用”，并区分容易混淆的相邻工具，帮助 Agent 正确自动选型。完整触发场景见[工具参考](docs/TOOLS.md)。
@@ -33,11 +33,12 @@
 
 ## Simulink 与测试追踪
 
-v1.0.0 已实际通过 MATLAB R2025b、Requirements Toolbox 和 Simulink Agentic Toolkit 验证：读取正式 `TMS_SenCorr.slx` 的层级与接口，在系统临时目录创建隔离模型，把模型元素链接到 Polarion URL，生成 `模型名~mdl.slmx`，再回读确认链接存在。正式 `.slx` 和正式需求均未改动。
+v1.1.0 已实际通过 MATLAB R2025b、Requirements Toolbox、Simulink Test 和 Simulink Agentic Toolkit 验证：按 Polarion 模板导出 ReqIF，再作为引用需求导入；为隔离模型元素建立 `Implement` 链接，为隔离 Simulink Test 用例建立 `Verify` 链接，审计结果各为 1，并成功打开追踪矩阵。正式 `.slx` 和正式需求均未改动。
 
 - 点击模型元素可导航到 Polarion 工作项；Polarion 侧可挂接模型/测试对象 URL。
 - 需要 Requirements Toolbox 的实现/验证覆盖率时，优先导入 Polarion ReqIF/ReqIFZ 为可更新的引用需求；URL 直链只解决导航，不替代语义化需求集。
 - 可继续把 Simulink Test 用例以 `Verify` 关系接到同一引用需求，并把报告作为附件回传。
+- `polarion_batch_simulink_trace` 最多接收 100 条映射，先回读所有工作项并生成 SHA-256 摘要；执行确认与项目、操作、数量和摘要绑定，防止预览后映射清单被替换。
 - 详细做法与边界见 [Polarion 与 Simulink 追踪](docs/SIMULINK-TRACEABILITY.md)。
 
 ## 工作原理
@@ -258,7 +259,7 @@ npm run build
 
 ```powershell
 npm test                 # 严格编译 + 单元/契约测试
-npm run smoke            # MCP 协议和 25 个工具清单
+npm run smoke            # MCP 协议和 26 个工具清单
 npm audit --omit=dev     # 生产依赖漏洞检查
 ```
 

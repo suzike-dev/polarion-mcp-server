@@ -150,6 +150,12 @@ Confirmation must be `DELETE:<projectId>:<workItemId>`. A returned tombstone wit
 
 模型侧配套函数位于 `matlab/`：`polarionLinkSimulink` 建立 URL 直链并保存到外部 `~mdl.slmx`，`polarionAuditSimulinkLinks` 只读盘点模型链接。正式批量关联前应先审核需求—模型映射清单。
 
+## `polarion_batch_simulink_trace`
+
+当用户已经形成需求—模型/测试映射清单，需要批量预检或经确认后批量写入时使用。`entries` 最多 100 条；每条包含 `work_item_id`、URL，新增时还必须包含角色。`execute=false` 会读取所有目标、核对既有链接并返回 `confirmation_required`；`execute=true` 必须原样使用该确认值。
+
+摘要对项目、add/remove 操作、排序后的完整映射清单做 SHA-256，确认格式为 `BATCH_SIMULINK_TRACE:<projectId>:<operation>:<count>:<digest>`。这可以防止用户审核后清单被替换、重排造成误确认或目标发生漂移。
+
 ## Error classes
 
 - Configuration: missing base URL, credentials, project, or document location.
