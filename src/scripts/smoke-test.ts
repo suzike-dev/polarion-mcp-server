@@ -28,12 +28,15 @@ try {
   const tools = await client.listTools();
   const names = tools.tools.map((tool) => tool.name).sort();
   const expected = [
+    "polarion_add_work_item_link",
     "polarion_create_work_item",
     "polarion_delete_work_item",
     "polarion_get_document",
     "polarion_get_work_item",
     "polarion_list_document_requirements",
+    "polarion_list_link_roles",
     "polarion_query_work_items",
+    "polarion_remove_work_item_link",
     "polarion_status",
     "polarion_update_work_item"
   ];
@@ -43,21 +46,27 @@ try {
   for (const tool of tools.tools) {
     const annotations = tool.annotations;
     if (!annotations) throw new Error(`${tool.name} is missing MCP annotations.`);
-    const isRead = !tool.name.includes("create") && !tool.name.includes("update") && !tool.name.includes("delete");
+    const isRead = !["create", "update", "delete", "add_", "remove_"].some((verb) =>
+      tool.name.includes(verb)
+    );
     if (Boolean(annotations.readOnlyHint) !== isRead) {
       throw new Error(`${tool.name} has an incorrect readOnlyHint.`);
     }
-    if (tool.name === "polarion_delete_work_item" && annotations.destructiveHint !== true) {
-      throw new Error("polarion_delete_work_item must be marked destructive.");
+    if (["polarion_delete_work_item", "polarion_remove_work_item_link"].includes(tool.name) && annotations.destructiveHint !== true) {
+      throw new Error(`${tool.name} must be marked destructive.`);
     }
   }
   const queryTool = tools.tools.find((tool) => tool.name === "polarion_query_work_items");
   const updateTool = tools.tools.find((tool) => tool.name === "polarion_update_work_item");
+  const addLinkTool = tools.tools.find((tool) => tool.name === "polarion_add_work_item_link");
   if (!Object.hasOwn(schemaProperties(queryTool), "offset")) {
     throw new Error("polarion_query_work_items must expose offset pagination.");
   }
   if (!Object.hasOwn(schemaProperties(updateTool), "expected_updated")) {
     throw new Error("polarion_update_work_item must expose expected_updated concurrency control.");
+  }
+  if (!Object.hasOwn(schemaProperties(addLinkTool), "expected_updated")) {
+    throw new Error("polarion_add_work_item_link must expose expected_updated concurrency control.");
   }
   const blockedWrite = await client.callTool({
     name: "polarion_create_work_item",

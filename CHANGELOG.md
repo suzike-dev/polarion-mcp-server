@@ -2,6 +2,26 @@
 
 本文件记录项目各版本的重要变更。记录格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2026-08-28
+
+### 新增
+
+- 新增 `polarion_list_link_roles`，读取目标项目实际配置的追踪关系角色及中文名称。
+- 新增 `polarion_add_work_item_link`，通过源工作项、目标工作项和角色建立追踪关系，并在操作后回读验证。
+- 新增 `polarion_remove_work_item_link`，解除指定追踪关系并回读确认链接消失。
+- 建立和解除关系均支持 `expected_updated` 源工作项并发保护，以及与项目、源、角色、目标精确绑定的确认字符串。
+
+### 文档
+
+- MCP 工具标题、说明和主要 Markdown 输出统一改为中文。
+- README、工具地图、工具参考、功能覆盖和验证记录同步到 11 个工具。
+
+### 验证
+
+- 使用目标 Polarion 的真实 WSDL 核对 `addLinkedItem`、`removeLinkedItem` 和链接角色枚举契约。
+- 真实只读认证环境成功读取 16 个追踪角色；测试子进程确认 5 类变更工具均在只读模式下于网络变更前被拒绝。
+- 正式项目未执行建立或解除追踪关系操作。
+
 ## [0.2.4] - 2026-08-28
 
 ### 修复
@@ -70,6 +90,7 @@
 
 - 完成首个只读 SOAP 概念验证版本。
 
+[0.3.0]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.3.0
 [0.2.4]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.4
 [0.2.3]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.3
 [0.2.2]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.2

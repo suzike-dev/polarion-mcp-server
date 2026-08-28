@@ -5,8 +5,10 @@ import type {
   PolarionConfig,
   PolarionCustomField,
   PolarionDocument,
+  PolarionEnumOption,
   PolarionLink,
   PolarionWorkItem,
+  WorkItemLinkMutationResult,
   WorkItemMutationResult
 } from "./types.js";
 
@@ -241,6 +243,17 @@ export function normalizeDocument(value: unknown): PolarionDocument {
   };
 }
 
+function normalizeEnumOption(value: unknown): PolarionEnumOption {
+  const item = isRecord(value) ? value : {};
+  return {
+    id: stringValue(item.id),
+    name: stringValue(item.name),
+    hidden: booleanValue(item.hidden),
+    default: booleanValue(item.default),
+    sequence_number: integerValue(item.sequenceNumber)
+  };
+}
+
 function sanitizeError(message: string, config: PolarionConfig): string {
   let result = message;
   for (const secret of [config.password, config.accessToken]) {
@@ -436,6 +449,31 @@ export class PolarionSoapClient {
         `<svc:workitemId>${escapeXml(workItemId)}</svc:workitemId>`
     );
     return normalizeWorkItem(unwrapSoapReturn(xml, "getWorkItemByIdReturn"));
+  }
+
+  public async listLinkRoles(projectId: string): Promise<PolarionEnumOption[]> {
+    await this.authenticate();
+    const xml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "getAllEnumOptionsForId",
+      `<svc:projectID>${escapeXml(projectId)}</svc:projectID>` +
+        `<svc:enumID>workitem-link-role</svc:enumID>`
+    );
+    return asArray(unwrapSoapReturn(xml, "getAllEnumOptionsForIdReturn"))
+      .map(normalizeEnumOption)
+      .filter((option) => Boolean(option.id));
+  }
+
+  public async getBackLinkedWorkItems(workItemUri: string): Promise<PolarionLink[]> {
+    await this.authenticate();
+    const xml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "getBackLinkedWorkitems",
+      `<svc:workitemURI>${escapeXml(workItemUri)}</svc:workitemURI>`
+    );
+    return normalizeLinks(unwrapSoapReturn(xml, "getBackLinkedWorkitemsReturn"));
   }
 
   public async getDocument(projectId: string, location: string): Promise<PolarionDocument> {
@@ -708,5 +746,73 @@ export class PolarionSoapClient {
       executed: true,
       verified
     };
+  }
+
+  private async mutateWorkItemLink(input: {
+    operation: "link" | "unlink";
+    projectId: string;
+    sourceWorkItemId: string;
+    targetWorkItemId: string;
+    role: string;
+    expectedUpdated?: string | undefined;
+  }): Promise<WorkItemLinkMutationResult> {
+    const source = await this.getWorkItem(input.projectId, input.sourceWorkItemId);
+    const target = await this.getWorkItem(input.projectId, input.targetWorkItemId);
+    if (!source.uri) throw new Error(`Source work item '${input.sourceWorkItemId}' did not return a URI.`);
+    if (!target.uri) throw new Error(`Target work item '${input.targetWorkItemId}' did not return a URI.`);
+    if (input.expectedUpdated !== undefined && source.updated !== input.expectedUpdated) {
+      throw new Error(
+        `Work item '${input.sourceWorkItemId}' changed since it was read (expected updated=${input.expectedUpdated}, actual=${source.updated ?? "unknown"}).`
+      );
+    }
+
+    const adding = input.operation === "link";
+    const operation = adding ? "addLinkedItem" : "removeLinkedItem";
+    const returnTag = adding ? "addLinkedItemReturn" : "removeLinkedItemReturn";
+    const targetElement = adding ? "linkedWorkitemURI" : "linkedItemURI";
+    const xml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      operation,
+      `<svc:workitemURI>${escapeXml(source.uri)}</svc:workitemURI>` +
+        `<svc:${targetElement}>${escapeXml(target.uri)}</svc:${targetElement}>` +
+        `<svc:role><trk:id>${escapeXml(input.role)}</trk:id></svc:role>`
+    );
+    const serverReturned = booleanValue(unwrapSoapReturn(xml, returnTag));
+    const backLinks = await this.getBackLinkedWorkItems(target.uri);
+    const present = backLinks.some(
+      (link) => link.work_item_uri === source.uri && link.role === input.role
+    );
+    return {
+      operation: input.operation,
+      project_id: input.projectId,
+      source_work_item_id: input.sourceWorkItemId,
+      target_work_item_id: input.targetWorkItemId,
+      role: input.role,
+      executed: true,
+      verified: adding ? present : !present,
+      server_returned: serverReturned,
+      source_item: source
+    };
+  }
+
+  public async addWorkItemLink(input: {
+    projectId: string;
+    sourceWorkItemId: string;
+    targetWorkItemId: string;
+    role: string;
+    expectedUpdated?: string | undefined;
+  }): Promise<WorkItemLinkMutationResult> {
+    return this.mutateWorkItemLink({ operation: "link", ...input });
+  }
+
+  public async removeWorkItemLink(input: {
+    projectId: string;
+    sourceWorkItemId: string;
+    targetWorkItemId: string;
+    role: string;
+    expectedUpdated?: string | undefined;
+  }): Promise<WorkItemLinkMutationResult> {
+    return this.mutateWorkItemLink({ operation: "unlink", ...input });
   }
 }

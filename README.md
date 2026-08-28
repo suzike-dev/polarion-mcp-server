@@ -1,11 +1,11 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.2.4-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.0-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
-一个开源、可安装、带写入防护的 Polarion Model Context Protocol（MCP）服务器。它通过目标 Polarion 安装自带的 SOAP Web Services 读取 LiveDoc、工作项和追踪关系，并在明确确认后执行创建、修改和删除。
+一个开源、可安装、带写入防护的 Polarion Model Context Protocol（MCP）服务器。它通过目标 Polarion 安装自带的 SOAP Web Services 读取 LiveDoc、工作项和追踪关系，并在明确确认后执行创建、修改、删除以及追踪关系维护。
 
 > Windows 提供一键安装和 DPAPI 凭据加密。Linux/macOS 可以使用 Node.js 与环境变量手动运行。仓库不包含任何账号、密码、token、cookie、私有服务器地址、项目 ID 或需求正文。
 
@@ -22,8 +22,11 @@
 | `polarion_list_document_requirements` | 分页读取文档内工作项 | 无 |
 | `polarion_get_work_item` | 按 ID 读取工作项、描述和链接 | 无 |
 | `polarion_query_work_items` | 执行限定到项目的 Lucene 查询 | 无；需要查询权限 |
+| `polarion_list_link_roles` | 读取项目中有效的追踪关系角色 | 无 |
 | `polarion_create_work_item` | 在项目或指定 LiveDoc 中创建工作项 | 创建 |
 | `polarion_update_work_item` | 选择性修改标题、描述、类型或状态 | 修改 |
+| `polarion_add_work_item_link` | 建立两个工作项之间的追踪关系并回读验证 | 修改关系 |
+| `polarion_remove_work_item_link` | 解除指定追踪关系并回读验证 | 破坏性 |
 | `polarion_delete_work_item` | 删除工作项并识别 Polarion tombstone | 破坏性 |
 
 完整验证边界见 [功能覆盖矩阵](docs/FUNCTIONAL-COVERAGE.md)。
@@ -161,6 +164,8 @@ $env:POLARION_WRITE_DOCUMENT_LOCATIONS = "Design/SWR"   # 可选：LiveDoc 白�
 |---|---|
 | 创建 | `CREATE:<projectId>` |
 | 修改 | `UPDATE:<projectId>:<workItemId>` |
+| 建立追踪关系 | `LINK:<projectId>:<sourceId>:<role>:<targetId>` |
+| 解除追踪关系 | `UNLINK:<projectId>:<sourceId>:<role>:<targetId>` |
 | 删除 | `DELETE:<projectId>:<workItemId>` |
 
 示例对话：
@@ -170,6 +175,18 @@ $env:POLARION_WRITE_DOCUMENT_LOCATIONS = "Design/SWR"   # 可选：LiveDoc 白�
 ```
 
 Host 应先展示项目、类型、标题和描述；只有用户明确确认后才传入确认字符串。Polarion 仍会执行账号权限、类型配置、工作流和审计检查。
+
+### 维护追踪关系
+
+先读取目标项目允许使用的链接角色，再建立或解除关系：
+
+```text
+列出 MY_PROJECT 中可用的追踪关系角色。
+使用 verifies 角色建立 REQ-123 到 TEST-456 的追踪关系；执行前展示目标并询问确认。
+解除 REQ-123 到 TEST-456 的 verifies 关系；执行前展示影响并询问确认。
+```
+
+关系方向以源工作项为起点。建立和解除操作仅支持同一项目内的两个工作项，并在操作后重新读取源工作项，确认目标 URI 与角色确实出现或消失。
 
 ## 手动运行与其他 MCP Host
 
@@ -227,7 +244,7 @@ npm run build
 
 ```powershell
 npm test                 # 严格编译 + 单元/契约测试
-npm run smoke            # MCP 协议和 8 个工具清单
+npm run smoke            # MCP 协议和 11 个工具清单
 npm audit --omit=dev     # 生产依赖漏洞检查
 ```
 
@@ -244,13 +261,13 @@ npm run integration:secure
 真实写入自测与正常编辑采用不同的隔离规则。只有在得到明确授权、确认目标是可丢弃 Sandbox 后才设置：
 
 ```powershell
-$env:POLARION_TEST_PROJECT_ID = "SANDBOX_PROJECT"
-$env:POLARION_TEST_SANDBOX_ACK = "ISOLATED_DISPOSABLE:SANDBOX_PROJECT"
-$env:POLARION_CONFIRM_LIVE_WRITE_TEST = "CREATE_UPDATE_DELETE:SANDBOX_PROJECT"
+$env:POLARION_TEST_PROJECT_ID = "MY_PROJECT"
+$env:POLARION_TEST_SANDBOX_ACK = "ISOLATED_TEMP_ITEMS_ONLY:MY_PROJECT"
+$env:POLARION_CONFIRM_LIVE_WRITE_TEST = "CREATE_UPDATE_LINK_UNLINK_DELETE:MY_PROJECT"
 npm run integration:write-self-test
 ```
 
-该测试创建项目级临时项、修改后删除，不会主动加入 LiveDoc。不要对正式需求文档运行写入自测。
+该测试只创建两条全新的项目级临时 `task`，修改源项、建立并解除临时项之间的关系，最后删除两条临时项。它不会把临时项加入 LiveDoc，也不会修改任何既有工作项；Polarion 仍可能保留测试操作的审计历史。
 
 ## 已知条件与限制
 

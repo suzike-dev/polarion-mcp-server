@@ -35,6 +35,14 @@ export interface PolarionLink {
   suspect?: boolean | undefined;
 }
 
+export interface PolarionEnumOption {
+  id?: string | undefined;
+  name?: string | undefined;
+  hidden?: boolean | undefined;
+  default?: boolean | undefined;
+  sequence_number?: number | undefined;
+}
+
 export interface PolarionCustomField {
   key: string;
   value: unknown;
@@ -93,4 +101,16 @@ export interface WorkItemMutationResult {
   verified: boolean;
   verification_errors?: string[] | undefined;
   item?: PolarionWorkItem | undefined;
+}
+
+export interface WorkItemLinkMutationResult {
+  operation: "link" | "unlink";
+  project_id: string;
+  source_work_item_id: string;
+  target_work_item_id: string;
+  role: string;
+  executed: boolean;
+  verified: boolean;
+  server_returned?: boolean | undefined;
+  source_item?: PolarionWorkItem | undefined;
 }

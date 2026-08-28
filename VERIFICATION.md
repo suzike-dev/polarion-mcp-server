@@ -1,42 +1,37 @@
-# Release verification
+# 发布验证记录
 
-Version: 0.2.4
-Date: 2026-08-28
+版本：0.3.0
+日期：2026-08-28
 
-## Automated
+## 自动化验证
 
-- Strict TypeScript build: pass.
-- Unit and SOAP contract tests: 22/22 pass.
-- MCP stdio tool discovery: eight tools found with expected names.
-- Query pagination and `expected_updated` schemas: verified through MCP discovery.
-- Normal write capability is enabled when no administrator override is configured.
-- Explicit administrator read-only mode rejects a correctly confirmed create before network access.
-- Empty allowlists do not restrict normal editing; configured allowlists restrict only non-matching targets.
-- The live write self-test requires an isolated-disposable Sandbox acknowledgement in addition to the exact operation confirmation.
-- Stale update/delete timestamps: rejected by isolated contract tests before mutation requests.
-- Create/update field-level readback mismatch reporting: verified by isolated contract tests.
-- Oversized JSON text response remains valid JSON: verified.
-- Production dependency audit: no known vulnerabilities at release time.
-- npm package dry run: `polarion-mcp-server@0.2.4`, 87 files, no bundled credentials.
+- TypeScript 严格编译：通过。
+- 单元及 SOAP 契约测试：26/26 通过。
+- MCP stdio 工具发现：11 个工具名称、Schema 和副作用标注符合预期。
+- 建立链接契约：确认发送 `addLinkedItem`，源 URI、目标 URI 和角色字段符合目标 WSDL。
+- 解除链接契约：确认发送 `removeLinkedItem`，并使用该 WSDL 要求的 `linkedItemURI` 字段。
+- 链接回读：通过目标工作项的专用反向关联接口确认源 URI 与角色出现；解除后确认指定关系消失。
+- 并发保护：源工作项时间戳不一致时，在网络变更前拒绝建立或解除关系。
+- 写入能力策略、查询分页、字段级回读、超大 JSON、SVG 和安全扫描：通过。
+- npm 生产依赖审计：发布时未发现已知漏洞。
 
-## Live Polarion MCP verification
+## 真实 Polarion 只读验证
 
-The following read-only paths were verified against a private Polarion installation without publishing credentials or requirement content:
+以下验证使用本机 DPAPI 凭据和强制只读的独立测试子进程；未输出凭据或需求正文：
 
-- WSDL reachability and SOAP authentication.
-- LiveDoc metadata and contained-work-item listing.
-- Direct work-item readback.
-- Lucene query count and one-item page readback.
-- The authenticated integration suite forces `writes_enabled=false` in its own child process.
-- A correctly confirmed create request is rejected by that test-only read-only policy before any Polarion write request.
+- WSDL 可访问，SOAP 认证成功。
+- 目标项目成功读取 `workitem-link-role` 枚举，共 16 个角色：`parent`、`implements`、`refines`、`depends_on`、`duplicates`、`follow_up`、`verifies`、`assesses`、`triggered_by`、`mitigates`、`uses`、`affects`、`tracks`、`derived_from`、`branched_from`、`relates_to`。
+- 创建、修改、删除、建立链接、解除链接 5 类变更工具均使用正确确认值发起测试，但全部被测试子进程的只读策略在网络变更前拒绝。
+- 既有文档、工作项、追踪关系、附件、评论、工作流和基线均未修改。
 
-No create, update, delete, link, attachment, comment, workflow, baseline, or LiveDoc mutation was sent to the current production Polarion project during v0.2.4 verification.
+## 真实 Polarion 隔离写入验证
 
-The project-level create/update/delete evidence recorded for v0.2.2 came from a disposable temporary work item and was not repeated for v0.2.4.
+- `polarion_list_link_roles` 已在真实目标项目完成端到端验证。
+- 测试仅新建两条带 `MCP SELF-TEST` 标识的项目级临时 task：`SPE-1015` 和 `SPE-1016`，未把任何既有需求或既有工作项作为测试数据。
+- 已依次完成创建、标题更新、使用 `relates_to` 建立关系、专用反向关联回读、解除关系、确认关系消失以及删除两条临时项。
+- 测试脚本完成删除后重新连接并逐项确认不存在；另以独立只读查询检索 `title:"MCP SELF-TEST"`，返回总数 0、结果数 0。
+- `polarion_add_work_item_link` 和 `polarion_remove_work_item_link` 的真实隔离写入闭环状态为完成。
 
-## Conditional or intentionally deferred
+## 当前验证边界
 
-- Create directly inside a formal LiveDoc: contract-tested but not executed against a formal document to avoid an unnecessary revision/audit event.
-- Non-empty trace-link sample: parser and response contract tested; live coverage depends on available project data.
-- Browser active-tab association: URL parsing tested; automatic tab selection depends on the MCP host's browser capability.
-- Real write validation for v0.2.4: intentionally not executed because the available Polarion project is production and must remain unchanged. A separate disposable Polarion project is required before repeating the isolated write self-test.
+- 正式 LiveDoc 内创建、非空真实追踪样本、浏览器主动标签页选择仍保持原有条件或 partial 状态。

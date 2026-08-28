@@ -44,7 +44,7 @@ const transport = new StdioClientTransport({
   ],
   env: childEnv
 });
-const client = new Client({ name: "polarion-secure-integration-test", version: "0.2.0" });
+const client = new Client({ name: "polarion-secure-integration-test", version: "0.3.0" });
 
 try {
   await client.connect(transport);
@@ -58,24 +58,63 @@ try {
     throw new Error("Read-only integration test requires POLARION_WRITES_ENABLED=false.");
   }
 
-  let guardedWritesRejected: boolean | undefined;
+  let guardedWritesRejected: Record<string, boolean> | undefined;
   if (projectId) {
-    const create = await client.callTool({
-      name: "polarion_create_work_item",
-      arguments: {
-        project_id: projectId,
-        title: "must not be sent",
-        type: "task",
-        confirmation: `CREATE:${projectId}`
+    const dummyId = "MCP-NOT-A-REAL-WI";
+    const targetId = "MCP-NOT-A-REAL-TARGET";
+    const mutations = [
+      {
+        name: "polarion_create_work_item",
+        arguments: { project_id: projectId, title: "must not be sent", type: "task", confirmation: `CREATE:${projectId}` }
+      },
+      {
+        name: "polarion_update_work_item",
+        arguments: { project_id: projectId, work_item_id: dummyId, title: "must not be sent", confirmation: `UPDATE:${projectId}:${dummyId}` }
+      },
+      {
+        name: "polarion_delete_work_item",
+        arguments: { project_id: projectId, work_item_id: dummyId, confirmation: `DELETE:${projectId}:${dummyId}` }
+      },
+      {
+        name: "polarion_add_work_item_link",
+        arguments: { project_id: projectId, source_work_item_id: dummyId, target_work_item_id: targetId, role: "relates_to", confirmation: `LINK:${projectId}:${dummyId}:relates_to:${targetId}` }
+      },
+      {
+        name: "polarion_remove_work_item_link",
+        arguments: { project_id: projectId, source_work_item_id: dummyId, target_work_item_id: targetId, role: "relates_to", confirmation: `UNLINK:${projectId}:${dummyId}:relates_to:${targetId}` }
       }
-    });
-    const text = create.content.find((block) => block.type === "text");
-    guardedWritesRejected = Boolean(
-      create.isError && text?.type === "text" && /writes are disabled/.test(text.text)
-    );
-    if (!guardedWritesRejected) {
-      throw new Error("Read-only mode did not reject a correctly confirmed write before network access.");
+    ] as const;
+    guardedWritesRejected = {};
+    for (const mutation of mutations) {
+      const result = await client.callTool(mutation);
+      const text = result.content.find((block) => block.type === "text");
+      const rejected = Boolean(
+        result.isError && text?.type === "text" && /writes are disabled/.test(text.text)
+      );
+      guardedWritesRejected[mutation.name] = rejected;
+      if (!rejected) {
+        throw new Error(`${mutation.name} was not rejected by read-only mode before network access.`);
+      }
     }
+  }
+
+  let linkRoleSummary: UnknownRecord | undefined;
+  if (projectId) {
+    const roleResult = structured(
+      await client.callTool({
+        name: "polarion_list_link_roles",
+        arguments: { project_id: projectId, include_hidden: true, response_format: "json" }
+      })
+    );
+    linkRoleSummary = {
+      count: roleResult.count,
+      ids: Array.isArray(roleResult.roles)
+        ? roleResult.roles
+            .filter(isRecord)
+            .map((role) => role.id)
+            .filter((id): id is string => typeof id === "string")
+        : []
+    };
   }
 
   let documentSummary: UnknownRecord | undefined;
@@ -138,7 +177,8 @@ try {
       {
         authenticated: true,
         writes_enabled: false,
-        correctly_confirmed_write_rejected_by_read_only_mode: guardedWritesRejected,
+        correctly_confirmed_mutations_rejected_by_read_only_mode: guardedWritesRejected,
+        link_roles: linkRoleSummary,
         document: documentSummary,
         work_item: workItemSummary
       },

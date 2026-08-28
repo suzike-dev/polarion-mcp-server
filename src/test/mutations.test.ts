@@ -187,3 +187,109 @@ test("deleteWorkItem rejects stale expected_updated before sending a delete", as
   assert.equal(requests.length, 2);
   assert.doesNotMatch(requests.join("\n"), /<svc:deleteWorkItem>/);
 });
+
+test("addWorkItemLink sends the WSDL contract and verifies the new trace link", async () => {
+  const requests: string[] = [];
+  const source = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:source"><id>REQ-1</id><updated>2026-08-28T01:00:00Z</updated></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const target = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:target"><id>TEST-1</id></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const linked = '<getBackLinkedWorkitemsResponse><getBackLinkedWorkitemsReturn><role><id>verifies</id></role><workItemURI>subterra:source</workItemURI><suspect>false</suspect></getBackLinkedWorkitemsReturn></getBackLinkedWorkitemsResponse>';
+  const client = fakeClient(
+    [
+      response("<logInResponse/>", true),
+      response(source),
+      response(target),
+      response("<addLinkedItemResponse><addLinkedItemReturn>true</addLinkedItemReturn></addLinkedItemResponse>"),
+      response(linked)
+    ],
+    requests
+  );
+
+  const result = await client.addWorkItemLink({
+    projectId: "PROJECT",
+    sourceWorkItemId: "REQ-1",
+    targetWorkItemId: "TEST-1",
+    role: "verifies",
+    expectedUpdated: "2026-08-28T01:00:00Z"
+  });
+  assert.equal(result.verified, true);
+  assert.equal(result.server_returned, true);
+  assert.match(requests[3] ?? "", /<svc:addLinkedItem>/);
+  assert.match(requests[3] ?? "", /<svc:workitemURI>subterra:source<\/svc:workitemURI>/);
+  assert.match(requests[3] ?? "", /<svc:linkedWorkitemURI>subterra:target<\/svc:linkedWorkitemURI>/);
+  assert.match(requests[3] ?? "", /<svc:role><trk:id>verifies<\/trk:id><\/svc:role>/);
+  assert.match(requests[4] ?? "", /<svc:getBackLinkedWorkitems>/);
+  assert.match(requests[4] ?? "", /<svc:workitemURI>subterra:target<\/svc:workitemURI>/);
+});
+
+test("removeWorkItemLink verifies that the trace link disappeared", async () => {
+  const requests: string[] = [];
+  const source = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:source"><id>REQ-1</id><updated>2026-08-28T01:00:00Z</updated><linkedWorkItems><role><id>verifies</id></role><workItemURI>subterra:target</workItemURI></linkedWorkItems></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const target = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:target"><id>TEST-1</id></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const unlinked = '<getBackLinkedWorkitemsResponse/>';
+  const client = fakeClient(
+    [
+      response("<logInResponse/>", true),
+      response(source),
+      response(target),
+      response("<removeLinkedItemResponse><removeLinkedItemReturn>true</removeLinkedItemReturn></removeLinkedItemResponse>"),
+      response(unlinked)
+    ],
+    requests
+  );
+
+  const result = await client.removeWorkItemLink({
+    projectId: "PROJECT",
+    sourceWorkItemId: "REQ-1",
+    targetWorkItemId: "TEST-1",
+    role: "verifies"
+  });
+  assert.equal(result.verified, true);
+  assert.match(requests[3] ?? "", /<svc:removeLinkedItem>/);
+  assert.match(requests[3] ?? "", /<svc:linkedItemURI>subterra:target<\/svc:linkedItemURI>/);
+  assert.match(requests[4] ?? "", /<svc:getBackLinkedWorkitems>/);
+});
+
+test("work-item link mutation rejects a stale source timestamp before network mutation", async () => {
+  const requests: string[] = [];
+  const source = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:source"><id>REQ-1</id><updated>2026-08-28T01:00:00Z</updated></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const target = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:target"><id>TEST-1</id></getWorkItemByIdReturn></getWorkItemByIdResponse>';
+  const client = fakeClient([response("<logInResponse/>", true), response(source), response(target)], requests);
+
+  await assert.rejects(
+    () =>
+      client.addWorkItemLink({
+        projectId: "PROJECT",
+        sourceWorkItemId: "REQ-1",
+        targetWorkItemId: "TEST-1",
+        role: "verifies",
+        expectedUpdated: "2026-08-27T01:00:00Z"
+      }),
+    /changed since it was read/
+  );
+  assert.doesNotMatch(requests.join("\n"), /<svc:addLinkedItem>/);
+});
+
+test("listLinkRoles reads the project's configured work-item link role enumeration", async () => {
+  const requests: string[] = [];
+  const client = fakeClient(
+    [
+      response("<logInResponse/>", true),
+      response(
+        "<getAllEnumOptionsForIdResponse>" +
+          "<getAllEnumOptionsForIdReturn><id>verifies</id><name>验证</name><hidden>false</hidden><default>true</default><sequenceNumber>1</sequenceNumber></getAllEnumOptionsForIdReturn>" +
+          "<getAllEnumOptionsForIdReturn><id>relates_to</id><name>关联</name><hidden>true</hidden><default>false</default><sequenceNumber>2</sequenceNumber></getAllEnumOptionsForIdReturn>" +
+        "</getAllEnumOptionsForIdResponse>"
+      )
+    ],
+    requests
+  );
+
+  const roles = await client.listLinkRoles("PROJECT");
+  assert.deepEqual(roles, [
+    { id: "verifies", name: "验证", hidden: false, default: true, sequence_number: 1 },
+    { id: "relates_to", name: "关联", hidden: true, default: false, sequence_number: 2 }
+  ]);
+  assert.match(requests[1] ?? "", /<svc:getAllEnumOptionsForId>/);
+  assert.match(requests[1] ?? "", /<svc:projectID>PROJECT<\/svc:projectID>/);
+  assert.match(requests[1] ?? "", /<svc:enumID>workitem-link-role<\/svc:enumID>/);
+});

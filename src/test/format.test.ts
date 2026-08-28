@@ -10,5 +10,5 @@ test("oversized JSON responses remain valid JSON", () => {
 });
 
 test("operation errors identify the failed operation", () => {
-  assert.equal(operationErrorText("work-item update", new Error("denied")), "Polarion work-item update failed: denied");
+  assert.equal(operationErrorText("工作项修改", new Error("denied")), "Polarion 工作项修改失败：denied");
 });

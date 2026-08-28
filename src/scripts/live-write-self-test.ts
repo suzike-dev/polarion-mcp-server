@@ -22,20 +22,21 @@ const projectId = process.env.POLARION_TEST_PROJECT_ID?.trim();
 if (!projectId) {
   throw new Error("POLARION_TEST_PROJECT_ID is required for the opt-in live write self-test.");
 }
-if (process.env.POLARION_TEST_SANDBOX_ACK !== `ISOLATED_DISPOSABLE:${projectId}`) {
+if (process.env.POLARION_TEST_SANDBOX_ACK !== `ISOLATED_TEMP_ITEMS_ONLY:${projectId}`) {
   throw new Error(
-    `Set POLARION_TEST_SANDBOX_ACK=ISOLATED_DISPOSABLE:${projectId} only after confirming this is an isolated disposable project.`
+    `Set POLARION_TEST_SANDBOX_ACK=ISOLATED_TEMP_ITEMS_ONLY:${projectId} only after confirming the test may create and delete new project-level temporary items without touching existing requirements.`
   );
 }
-if (process.env.POLARION_CONFIRM_LIVE_WRITE_TEST !== `CREATE_UPDATE_DELETE:${projectId}`) {
+if (process.env.POLARION_CONFIRM_LIVE_WRITE_TEST !== `CREATE_UPDATE_LINK_UNLINK_DELETE:${projectId}`) {
   throw new Error(
-    `Set POLARION_CONFIRM_LIVE_WRITE_TEST=CREATE_UPDATE_DELETE:${projectId} after explicit approval.`
+    `Set POLARION_CONFIRM_LIVE_WRITE_TEST=CREATE_UPDATE_LINK_UNLINK_DELETE:${projectId} after explicit approval.`
   );
 }
 
 const timestamp = new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
 const originalTitle = `[MCP SELF-TEST ${timestamp}] temporary task`;
 const updatedTitle = `[MCP SELF-TEST ${timestamp}] updated; safe to delete`;
+const targetTitle = `[MCP SELF-TEST ${timestamp}] link target; safe to delete`;
 const wrapper = fileURLToPath(new URL("../../scripts/start-secure.ps1", import.meta.url));
 const childEnv: Record<string, string> = {};
 for (const [key, value] of Object.entries(process.env)) {
@@ -58,7 +59,7 @@ function newClient(): { client: Client; transport: StdioClientTransport } {
     env: childEnv
   });
   return {
-    client: new Client({ name: "polarion-live-write-self-test", version: "0.2.0" }),
+    client: new Client({ name: "polarion-live-write-self-test", version: "0.3.0" }),
     transport
   };
 }
@@ -66,7 +67,8 @@ function newClient(): { client: Client; transport: StdioClientTransport } {
 let connection = newClient();
 let connected = false;
 let workItemId: string | undefined;
-let deleted = false;
+let targetWorkItemId: string | undefined;
+const deletedIds = new Set<string>();
 
 async function getExists(client: Client, id: string): Promise<boolean> {
   const result = await client.callTool({
@@ -134,30 +136,98 @@ try {
     throw new Error("Update readback did not match the requested title.");
   }
 
+  const target = structured(
+    await connection.client.callTool({
+      name: "polarion_create_work_item",
+      arguments: {
+        project_id: projectId,
+        title: targetTitle,
+        description: "Temporary MCP trace-link verification target; safe to delete.",
+        type: process.env.POLARION_TEST_WORK_ITEM_TYPE ?? "task",
+        confirmation: `CREATE:${projectId}`,
+        response_format: "json"
+      }
+    })
+  );
+  targetWorkItemId = typeof target.work_item_id === "string" ? target.work_item_id : undefined;
+  if (!targetWorkItemId) {
+    throw new Error("Trace-link target readback did not return an ID; manual cleanup may be required.");
+  }
+
+  const role = process.env.POLARION_TEST_LINK_ROLE ?? "relates_to";
+  const linked = structured(
+    await connection.client.callTool({
+      name: "polarion_add_work_item_link",
+      arguments: {
+        project_id: projectId,
+        source_work_item_id: workItemId,
+        target_work_item_id: targetWorkItemId,
+        role,
+        confirmation: `LINK:${projectId}:${workItemId}:${role}:${targetWorkItemId}`,
+        response_format: "json"
+      }
+    })
+  );
+  if (linked.verified !== true) throw new Error("Trace-link add readback verification failed.");
+
+  const unlinked = structured(
+    await connection.client.callTool({
+      name: "polarion_remove_work_item_link",
+      arguments: {
+        project_id: projectId,
+        source_work_item_id: workItemId,
+        target_work_item_id: targetWorkItemId,
+        role,
+        confirmation: `UNLINK:${projectId}:${workItemId}:${role}:${targetWorkItemId}`,
+        response_format: "json"
+      }
+    })
+  );
+  if (unlinked.verified !== true) throw new Error("Trace-link removal readback verification failed.");
+
+  await deleteTemporary(connection.client, targetWorkItemId);
+  deletedIds.add(targetWorkItemId);
   await deleteTemporary(connection.client, workItemId);
+  deletedIds.add(workItemId);
   await reconnect();
-  deleted = !(await getExists(connection.client, workItemId));
-  if (!deleted) throw new Error(`Temporary work item ${workItemId} remains live after deletion.`);
+  for (const id of [workItemId, targetWorkItemId]) {
+    if (await getExists(connection.client, id)) {
+      deletedIds.delete(id);
+      throw new Error(`Temporary work item ${id} remains live after deletion.`);
+    }
+  }
 
   process.stdout.write(
     `${JSON.stringify(
-      { project_id: projectId, work_item_id: workItemId, created: true, updated: true, deleted: true },
+      {
+        project_id: projectId,
+        source_work_item_id: workItemId,
+        target_work_item_id: targetWorkItemId,
+        created: true,
+        updated: true,
+        linked: true,
+        unlinked: true,
+        deleted: true
+      },
       null,
       2
     )}\n`
   );
 } catch (error: unknown) {
-  if (workItemId && !deleted) {
+  const cleanupIds = [targetWorkItemId, workItemId].filter(
+    (id): id is string => typeof id === "string" && !deletedIds.has(id)
+  );
+  if (cleanupIds.length > 0) {
     try {
       if (!connected) {
         connection = newClient();
         await connection.client.connect(connection.transport);
         connected = true;
       }
-      await deleteTemporary(connection.client, workItemId);
+      for (const id of cleanupIds) await deleteTemporary(connection.client, id);
     } catch (cleanupError: unknown) {
       throw new Error(
-        `${error instanceof Error ? error.message : String(error)} Cleanup failed for ${workItemId}: ${
+        `${error instanceof Error ? error.message : String(error)} Cleanup failed for ${cleanupIds.join(", ")}: ${
           cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
         }`
       );

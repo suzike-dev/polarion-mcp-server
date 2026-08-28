@@ -30,7 +30,7 @@ const serverVersion =
 const responseFormatSchema = z
   .enum(["markdown", "json"])
   .default("markdown")
-  .describe("Response format: markdown for reading or json for machine processing.");
+  .describe("响应格式：markdown 供人员阅读，json 供机器处理。");
 
 const readOnlyAnnotations = {
   readOnlyHint: true,
@@ -64,13 +64,19 @@ const projectIdSchema = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/)
   .optional()
-  .describe("Explicit Polarion project ID. For writes, project_id or polarion_url is required.");
+  .describe("明确的 Polarion 项目 ID；写操作必须提供 project_id 或 polarion_url。");
 
 const polarionUrlSchema = z
   .url()
   .max(2000)
   .optional()
-  .describe("Polarion browser URL used to derive the project and, for wiki pages, document location.");
+  .describe("用于解析项目以及 Wiki 文档位置的 Polarion 浏览器 URL。");
+
+const workItemIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/);
+const linkRoleSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/)
+  .describe("目标 Polarion 项目中已配置的链接角色 ID，例如 verifies。");
 
 const defaultFields = [
   "id",
@@ -97,9 +103,9 @@ export function createServer(): McpServer {
   server.registerTool(
     "polarion_status",
     {
-      title: "Check Polarion connection",
+      title: "检查 Polarion 连接",
       description:
-        "Check whether the configured Polarion SOAP WSDL is reachable and, when credentials are configured, whether read authentication succeeds. Does not modify Polarion.",
+        "检查 Polarion SOAP WSDL 是否可访问，并在已配置凭据时验证认证；不修改 Polarion。",
       inputSchema: z.object({ response_format: responseFormatSchema }).strict(),
       annotations: readOnlyAnnotations
     },
@@ -116,7 +122,7 @@ export function createServer(): McpServer {
           structuredContent: status
         };
       } catch (error: unknown) {
-        return errorResult("connection check", error);
+        return errorResult("连接检查", error);
       }
     }
   );
@@ -124,9 +130,9 @@ export function createServer(): McpServer {
   server.registerTool(
     "polarion_get_document",
     {
-      title: "Get Polarion document metadata",
+      title: "读取 Polarion 文档元数据",
       description:
-        "Read metadata for one LiveDoc/Module. Uses the configured default project unless project_id or a same-origin polarion_url is supplied.",
+        "读取一个 LiveDoc/Module 的元数据；可使用默认项目，也可通过 project_id 或同源 polarion_url 指定项目。",
       inputSchema: z
         .object({
           location: z
@@ -134,7 +140,7 @@ export function createServer(): McpServer {
             .min(1)
             .max(500)
             .optional()
-            .describe("Document location relative to the project document root."),
+            .describe("相对于项目文档根目录的文档位置。"),
           project_id: projectIdSchema,
           polarion_url: polarionUrlSchema,
           response_format: responseFormatSchema
@@ -160,7 +166,7 @@ export function createServer(): McpServer {
           structuredContent: document
         };
       } catch (error: unknown) {
-        return errorResult("document read", error);
+        return errorResult("文档读取", error);
       }
     }
   );
@@ -168,15 +174,15 @@ export function createServer(): McpServer {
   server.registerTool(
     "polarion_get_work_item",
     {
-      title: "Get Polarion work item",
+      title: "读取 Polarion 工作项",
       description:
-        "Read one work item by ID from the configured Polarion project, including its description and trace links. Does not modify the work item.",
+        "按 ID 读取工作项，包括描述和追踪关系；不修改工作项。",
       inputSchema: z
         .object({
           work_item_id: z
             .string()
             .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/)
-            .describe("Polarion work item ID, for example SWE-1234."),
+            .describe("Polarion 工作项 ID，例如 SWE-1234。"),
           project_id: projectIdSchema,
           polarion_url: polarionUrlSchema,
           response_format: responseFormatSchema
@@ -201,7 +207,7 @@ export function createServer(): McpServer {
           structuredContent: item
         };
       } catch (error: unknown) {
-        return errorResult("work-item read", error);
+        return errorResult("工作项读取", error);
       }
     }
   );
@@ -209,13 +215,13 @@ export function createServer(): McpServer {
   server.registerTool(
     "polarion_query_work_items",
     {
-      title: "Query Polarion work items",
+      title: "查询 Polarion 工作项",
       description:
-        "Run a Lucene work-item query scoped automatically to the configured project. Results are read-only and limited to 100 items.",
+        "执行自动限定到目标项目的 Lucene 工作项查询；只读且每次最多返回 100 项。",
       inputSchema: z
         .object({
-          query: z.string().min(1).max(1000).describe("Polarion Lucene query without a project clause."),
-          sort: z.string().min(1).max(100).default("id").describe("Polarion sort field."),
+          query: z.string().min(1).max(1000).describe("不包含项目条件的 Polarion Lucene 查询。"),
+          sort: z.string().min(1).max(100).default("id").describe("Polarion 排序字段。"),
           limit: z.number().int().min(1).max(100).default(20),
           offset: z.number().int().min(0).max(900).default(0),
           project_id: projectIdSchema,
@@ -260,7 +266,7 @@ export function createServer(): McpServer {
           structuredContent: data
         };
       } catch (error: unknown) {
-        return errorResult("work-item query", error);
+        return errorResult("工作项查询", error);
       }
     }
   );
@@ -268,9 +274,9 @@ export function createServer(): McpServer {
   server.registerTool(
     "polarion_list_document_requirements",
     {
-      title: "List requirements in a Polarion document",
+      title: "列出 Polarion 文档工作项",
       description:
-        "Read requirements contained in one Polarion LiveDoc/Module. Results are paginated after retrieval and never modify the document.",
+        "读取一个 Polarion LiveDoc/Module 内的工作项，结果分页返回且不修改文档。",
       inputSchema: z
         .object({
           location: z.string().min(1).max(500).optional(),
@@ -318,7 +324,7 @@ export function createServer(): McpServer {
           structuredContent: data
         };
       } catch (error: unknown) {
-        return errorResult("document work-item listing", error);
+        return errorResult("文档工作项列表读取", error);
       }
     }
   );
@@ -326,9 +332,9 @@ export function createServer(): McpServer {
   server.registerTool(
     "polarion_create_work_item",
     {
-      title: "Create a Polarion work item",
+      title: "创建 Polarion 工作项",
       description:
-        "Create one work item in an explicitly selected Polarion project. If polarion_url points to a wiki document, the item is created in that document. Requires confirmation exactly matching CREATE:<projectId>. Never call without the user's explicit approval.",
+        "在明确指定的项目中创建工作项；若 polarion_url 指向 Wiki 文档，则在该文档中创建。必须精确确认 CREATE:<projectId>。",
       inputSchema: z
         .object({
           project_id: projectIdSchema,
@@ -340,7 +346,7 @@ export function createServer(): McpServer {
             .string()
             .min(1)
             .max(100)
-            .describe("Work item type configured on the target Polarion server, for example requirement or task."),
+            .describe("目标 Polarion 项目配置的工作项类型，例如 requirement 或 task。"),
           confirmation: z.string().min(1).max(300),
           response_format: responseFormatSchema
         })
@@ -383,7 +389,7 @@ export function createServer(): McpServer {
           structuredContent: result
         };
       } catch (error: unknown) {
-        return errorResult("work-item creation", error);
+        return errorResult("工作项创建", error);
       }
     }
   );
@@ -391,14 +397,14 @@ export function createServer(): McpServer {
   server.registerTool(
     "polarion_update_work_item",
     {
-      title: "Update a Polarion work item",
+      title: "修改 Polarion 工作项",
       description:
-        "Update selected fields on one existing work item in an explicitly selected project. Requires confirmation exactly matching UPDATE:<projectId>:<workItemId>. Omitted fields are not sent. Never call without the user's explicit approval.",
+        "修改明确指定项目中工作项的选定字段；必须精确确认 UPDATE:<projectId>:<workItemId>，未提供的字段不会发送。",
       inputSchema: z
         .object({
           project_id: projectIdSchema,
           polarion_url: polarionUrlSchema,
-          work_item_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/),
+          work_item_id: workItemIdSchema,
           title: z.string().min(1).max(500).optional(),
           description: z.string().max(50_000).optional(),
           type: z.string().min(1).max(100).optional(),
@@ -455,7 +461,187 @@ export function createServer(): McpServer {
           structuredContent: result
         };
       } catch (error: unknown) {
-        return errorResult("work-item update", error);
+        return errorResult("工作项修改", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_list_link_roles",
+    {
+      title: "列出 Polarion 追踪关系角色",
+      description:
+        "读取目标项目配置的工作项链接角色。建立或解除追踪关系前应先调用此工具确认有效的 role ID。",
+      inputSchema: z
+        .object({
+          project_id: projectIdSchema,
+          polarion_url: polarionUrlSchema,
+          include_hidden: z.boolean().default(false),
+          response_format: responseFormatSchema
+        })
+        .strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ project_id, polarion_url, include_hidden, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, {
+          projectId: project_id,
+          polarionUrl: polarion_url
+        });
+        const allRoles = await client.listLinkRoles(context.projectId);
+        const roles = include_hidden ? allRoles : allRoles.filter((role) => role.hidden !== true);
+        const data = { project_id: context.projectId, count: roles.length, roles };
+        const lines = [
+          `# Polarion 追踪关系角色`,
+          "",
+          `项目：${context.projectId}`,
+          `数量：${roles.length}`,
+          "",
+          ...roles.map(
+            (role) =>
+              `- ${role.id ?? "未知"}：${role.name ?? "未命名"}${role.default ? "（默认）" : ""}${role.hidden ? "（隐藏）" : ""}`
+          )
+        ];
+        return {
+          content: [
+            {
+              type: "text",
+              text: textResult(data, lines.join("\n"), response_format as ResponseFormat)
+            }
+          ],
+          structuredContent: data
+        };
+      } catch (error: unknown) {
+        return errorResult("追踪关系角色读取", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_add_work_item_link",
+    {
+      title: "建立 Polarion 工作项追踪关系",
+      description:
+        "在同一项目的两个工作项之间建立指定角色的追踪关系。必须精确确认 LINK:<projectId>:<sourceId>:<role>:<targetId>，操作后回读源工作项验证链接。",
+      inputSchema: z
+        .object({
+          project_id: projectIdSchema,
+          polarion_url: polarionUrlSchema,
+          source_work_item_id: workItemIdSchema,
+          target_work_item_id: workItemIdSchema,
+          role: linkRoleSchema,
+          expected_updated: z.string().min(1).max(100).optional(),
+          confirmation: z.string().min(1).max(500),
+          response_format: responseFormatSchema
+        })
+        .strict(),
+      annotations: updateAnnotations
+    },
+    async ({
+      project_id,
+      polarion_url,
+      source_work_item_id,
+      target_work_item_id,
+      role,
+      expected_updated,
+      confirmation,
+      response_format
+    }) => {
+      try {
+        if (source_work_item_id === target_work_item_id) {
+          throw new Error("Source and target work items must be different.");
+        }
+        const context = resolvePolarionContext(config, {
+          projectId: project_id,
+          polarionUrl: polarion_url,
+          requireExplicit: true
+        });
+        requireWriteConfirmation(
+          confirmation,
+          `LINK:${context.projectId}:${source_work_item_id}:${role}:${target_work_item_id}`
+        );
+        requireWriteAccess(config, context.projectId);
+        const result = await client.addWorkItemLink({
+          projectId: context.projectId,
+          sourceWorkItemId: source_work_item_id,
+          targetWorkItemId: target_work_item_id,
+          role,
+          expectedUpdated: expected_updated
+        });
+        const markdown = result.verified
+          ? `已建立并回读确认追踪关系：${source_work_item_id} --${role}--> ${target_work_item_id}。`
+          : `Polarion 已执行建立链接请求，但回读未发现预期关系：${source_work_item_id} --${role}--> ${target_work_item_id}。`;
+        return {
+          content: [
+            { type: "text", text: textResult(result, markdown, response_format as ResponseFormat) }
+          ],
+          structuredContent: result
+        };
+      } catch (error: unknown) {
+        return errorResult("追踪关系建立", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_remove_work_item_link",
+    {
+      title: "解除 Polarion 工作项追踪关系",
+      description:
+        "解除同一项目中两个工作项之间指定角色的追踪关系。必须精确确认 UNLINK:<projectId>:<sourceId>:<role>:<targetId>，操作后回读源工作项确认链接消失。",
+      inputSchema: z
+        .object({
+          project_id: projectIdSchema,
+          polarion_url: polarionUrlSchema,
+          source_work_item_id: workItemIdSchema,
+          target_work_item_id: workItemIdSchema,
+          role: linkRoleSchema,
+          expected_updated: z.string().min(1).max(100).optional(),
+          confirmation: z.string().min(1).max(500),
+          response_format: responseFormatSchema
+        })
+        .strict(),
+      annotations: deleteAnnotations
+    },
+    async ({
+      project_id,
+      polarion_url,
+      source_work_item_id,
+      target_work_item_id,
+      role,
+      expected_updated,
+      confirmation,
+      response_format
+    }) => {
+      try {
+        const context = resolvePolarionContext(config, {
+          projectId: project_id,
+          polarionUrl: polarion_url,
+          requireExplicit: true
+        });
+        requireWriteConfirmation(
+          confirmation,
+          `UNLINK:${context.projectId}:${source_work_item_id}:${role}:${target_work_item_id}`
+        );
+        requireWriteAccess(config, context.projectId);
+        const result = await client.removeWorkItemLink({
+          projectId: context.projectId,
+          sourceWorkItemId: source_work_item_id,
+          targetWorkItemId: target_work_item_id,
+          role,
+          expectedUpdated: expected_updated
+        });
+        const markdown = result.verified
+          ? `已解除并回读确认追踪关系：${source_work_item_id} --${role}--> ${target_work_item_id}。`
+          : `Polarion 已执行解除链接请求，但回读仍发现该关系：${source_work_item_id} --${role}--> ${target_work_item_id}。`;
+        return {
+          content: [
+            { type: "text", text: textResult(result, markdown, response_format as ResponseFormat) }
+          ],
+          structuredContent: result
+        };
+      } catch (error: unknown) {
+        return errorResult("追踪关系解除", error);
       }
     }
   );
@@ -463,14 +649,14 @@ export function createServer(): McpServer {
   server.registerTool(
     "polarion_delete_work_item",
     {
-      title: "Delete a Polarion work item",
+      title: "删除 Polarion 工作项",
       description:
-        "Permanently delete one work item from an explicitly selected project. Requires confirmation exactly matching DELETE:<projectId>:<workItemId>. This is destructive and must never be called without the user's immediate explicit approval.",
+        "永久删除明确指定项目中的一个工作项；必须精确确认 DELETE:<projectId>:<workItemId>。这是破坏性操作。",
       inputSchema: z
         .object({
           project_id: projectIdSchema,
           polarion_url: polarionUrlSchema,
-          work_item_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/),
+          work_item_id: workItemIdSchema,
           expected_updated: z.string().min(1).max(100).optional(),
           confirmation: z.string().min(1).max(300),
           response_format: responseFormatSchema
@@ -503,7 +689,7 @@ export function createServer(): McpServer {
           structuredContent: result
         };
       } catch (error: unknown) {
-        return errorResult("work-item deletion", error);
+        return errorResult("工作项删除", error);
       }
     }
   );

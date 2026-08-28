@@ -40,6 +40,10 @@ Required field: `query`. Optional fields: `sort`, `offset` (0–900), and `limit
 
 The server automatically adds a validated project clause, obtains the real total with `getWorkItemsCount`, and returns the requested window. Polarion may deny this endpoint even when direct reads are allowed.
 
+## `polarion_list_link_roles`
+
+读取项目的 `workitem-link-role` 枚举。默认隐藏已标记为 hidden 的角色；设置 `include_hidden=true` 可返回全部角色。建立关系前应先用此工具确认有效的角色 ID。
+
 ## `polarion_create_work_item`
 
 Required fields: explicit project context, `title`, `type`, and `confirmation`. Optional fields: `description` and `document_location`.
@@ -51,6 +55,16 @@ Confirmation must be `CREATE:<projectId>`. If a wiki URL or document location is
 Required fields: explicit project context, `work_item_id`, and `confirmation`. At least one of `title`, `description`, `type`, or `status` is required. `expected_updated` is optional but recommended; a mismatch rejects the operation before a write request.
 
 Confirmation must be `UPDATE:<projectId>:<workItemId>`. Only supplied fields are serialized.
+
+## `polarion_add_work_item_link`
+
+必填字段：明确项目上下文、`source_work_item_id`、`target_work_item_id`、`role` 和 `confirmation`。`expected_updated` 可选但建议提供。
+
+确认值必须是 `LINK:<projectId>:<sourceId>:<role>:<targetId>`。工具通过 WSDL 的 `addLinkedItem` 操作建立同项目追踪关系，并回读源工作项核对目标 URI 和角色。
+
+## `polarion_remove_work_item_link`
+
+字段与建立关系工具相同。确认值必须是 `UNLINK:<projectId>:<sourceId>:<role>:<targetId>`。工具通过 `removeLinkedItem` 解除关系，并回读确认指定关系已经消失。
 
 ## `polarion_delete_work_item`
 

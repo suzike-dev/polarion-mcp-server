@@ -9,8 +9,11 @@ This matrix distinguishes implementation coverage from behavior that depends on 
 | `polarion_list_document_requirements` | Yes | Yes | Document work-item list verified | Complete |
 | `polarion_get_work_item` | Yes | Yes | Work-item readback verified | Complete |
 | `polarion_query_work_items` | Yes | Yes | Live query, real count, and offset window verified | Complete |
+| `polarion_list_link_roles` | Yes | Yes | 16 configured roles read from live server | Complete |
 | `polarion_create_work_item` (project-level) | Yes | Yes | Reversible live test verified | Complete |
 | `polarion_update_work_item` | Yes | Yes | Title update and readback verified | Complete |
+| `polarion_add_work_item_link` | Yes | Yes | Isolated temporary-item link and backlink readback verified | Complete |
+| `polarion_remove_work_item_link` | Yes | Yes | Isolated temporary-item unlink and absence readback verified | Complete |
 | `polarion_delete_work_item` | Yes | Yes | Deleted tombstone verified with `unresolvable=true` | Complete |
 | Create directly in LiveDoc | Yes | Yes | Not run against a formal document | Partial |
 | `project_id` context | Yes | Yes | Multi-project permission-dependent | Complete |

@@ -27,55 +27,55 @@ export function textResult(data: unknown, markdown: string, format: ResponseForm
 
 export function operationErrorText(operation: string, error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  return `Polarion ${operation} failed: ${message}`;
+  return `Polarion ${operation}失败：${message}`;
 }
 
 export function statusMarkdown(status: ConnectionStatus): string {
   return [
-    "# Polarion connection status",
+    "# Polarion 连接状态",
     "",
-    `- Server: ${status.server}`,
-    `- Project: ${status.project_id}`,
-    `- WSDL reachable: ${status.wsdl_reachable}`,
-    `- WSDL HTTP status: ${status.wsdl_status}`,
-    `- Authentication mode: ${status.authentication_mode}`,
-    `- Credentials configured: ${status.credentials_configured}`,
-    `- Authenticated: ${status.authenticated}`,
-    `- Writes enabled: ${status.writes_enabled}`,
-    `- Write project allowlist: ${status.write_project_allowlist.join(", ") || "none"}`,
-    `- Write document allowlist: ${status.write_document_allowlist.join(", ") || "none"}`,
-    `- Detail: ${status.message}`
+    `- 服务器：${status.server}`,
+    `- 项目：${status.project_id}`,
+    `- WSDL 可访问：${status.wsdl_reachable}`,
+    `- WSDL HTTP 状态：${status.wsdl_status}`,
+    `- 认证方式：${status.authentication_mode}`,
+    `- 已配置凭据：${status.credentials_configured}`,
+    `- 认证成功：${status.authenticated}`,
+    `- 写入能力可用：${status.writes_enabled}`,
+    `- 项目写入白名单：${status.write_project_allowlist.join(", ") || "未配置"}`,
+    `- 文档写入白名单：${status.write_document_allowlist.join(", ") || "未配置"}`,
+    `- 详情：${status.message}`
   ].join("\n");
 }
 
 export function documentMarkdown(document: PolarionDocument): string {
   return [
-    `# ${document.title ?? document.id ?? "Polarion document"}`,
+    `# ${document.title ?? document.id ?? "Polarion 文档"}`,
     "",
     `- ID: ${document.id ?? "unknown"}`,
-    `- Type: ${document.type ?? "unknown"}`,
-    `- Status: ${document.status ?? "unknown"}`,
-    `- Location: ${document.module_location ?? document.location ?? "unknown"}`,
-    `- URI: ${document.uri ?? "unknown"}`,
-    `- Updated: ${document.updated ?? "unknown"}`
+    `- 类型：${document.type ?? "未知"}`,
+    `- 状态：${document.status ?? "未知"}`,
+    `- 位置：${document.module_location ?? document.location ?? "未知"}`,
+    `- URI：${document.uri ?? "未知"}`,
+    `- 更新时间：${document.updated ?? "未知"}`
   ].join("\n");
 }
 
 export function workItemMarkdown(item: PolarionWorkItem): string {
   const lines = [
-    `# ${item.id ?? "Unknown ID"}: ${item.title ?? "Untitled"}`,
+    `# ${item.id ?? "未知 ID"}：${item.title ?? "无标题"}`,
     "",
-    `- Type: ${item.type ?? "unknown"}`,
-    `- Status: ${item.status ?? "unknown"}`,
-    `- Outline: ${item.outline_number ?? "unknown"}`,
-    `- URI: ${item.uri ?? "unknown"}`,
+    `- 类型：${item.type ?? "未知"}`,
+    `- 状态：${item.status ?? "未知"}`,
+    `- 大纲编号：${item.outline_number ?? "未知"}`,
+    `- URI：${item.uri ?? "未知"}`,
     ""
   ];
-  if (item.description) lines.push("## Description", "", item.description, "");
+  if (item.description) lines.push("## 描述", "", item.description, "");
   if (item.linked_work_items.length > 0) {
-    lines.push("## Linked work items", "");
+    lines.push("## 追踪关系", "");
     for (const link of item.linked_work_items) {
-      lines.push(`- ${link.role ?? "link"}: ${link.work_item_uri ?? "unknown"}${link.suspect ? " (suspect)" : ""}`);
+      lines.push(`- ${link.role ?? "链接"}：${link.work_item_uri ?? "未知"}${link.suspect ? "（可疑）" : ""}`);
     }
   }
   return lines.join("\n");
@@ -83,20 +83,20 @@ export function workItemMarkdown(item: PolarionWorkItem): string {
 
 export function workItemsMarkdown(data: PaginatedWorkItems): string {
   const lines = [
-    "# Polarion work items",
+    "# Polarion 工作项",
     "",
-    `Project: ${data.project_id}`,
-    `Showing ${data.count} of ${data.total} items from offset ${data.offset}.`,
+    `项目：${data.project_id}`,
+    `从偏移量 ${data.offset} 开始显示 ${data.count}/${data.total} 项。`,
     ""
   ];
   for (const item of data.items) {
-    lines.push(`## ${item.id ?? "Unknown ID"}: ${item.title ?? "Untitled"}`);
-    lines.push(`- Type: ${item.type ?? "unknown"}`);
-    lines.push(`- Status: ${item.status ?? "unknown"}`);
-    if (item.outline_number) lines.push(`- Outline: ${item.outline_number}`);
-    if (item.description) lines.push(`- Description: ${item.description}`);
+    lines.push(`## ${item.id ?? "未知 ID"}：${item.title ?? "无标题"}`);
+    lines.push(`- 类型：${item.type ?? "未知"}`);
+    lines.push(`- 状态：${item.status ?? "未知"}`);
+    if (item.outline_number) lines.push(`- 大纲编号：${item.outline_number}`);
+    if (item.description) lines.push(`- 描述：${item.description}`);
     lines.push("");
   }
-  if (data.has_more) lines.push(`Next offset: ${data.next_offset}`);
+  if (data.has_more) lines.push(`下一页偏移量：${data.next_offset}`);
   return lines.join("\n");
 }
