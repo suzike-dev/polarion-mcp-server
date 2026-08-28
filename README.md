@@ -1,7 +1,7 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.2.1-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.2-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
@@ -9,7 +9,9 @@
 
 > Windows 提供一键安装和 DPAPI 凭据加密。Linux/macOS 可以使用 Node.js 与环境变量手动运行。仓库不包含任何账号、密码、token、cookie、私有服务器地址、项目 ID 或需求正文。
 
-![Polarion MCP overview](docs/images/hero.svg)
+![Polarion MCP 能力全景](docs/images/capability-overview.svg)
+
+上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，27 个工具覆盖需求治理全生命周期，并通过受控 SOAP 写入与 MATLAB/Simulink 外置追踪形成闭环。所有写操作共用同一套确认、范围、漂移预检和独立回读机制。
 
 ## 主要能力
 
