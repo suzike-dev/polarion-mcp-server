@@ -1,61 +1,61 @@
-# Changelog
+# 变更记录
 
-All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+本文件记录项目各版本的重要变更。记录格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
 ## [0.2.3] - 2026-08-28
 
-### Added
+### 新增
 
-- Add real query totals and bounded `offset`/`limit` result windows.
-- Add default-deny write mode with explicit project and LiveDoc location allowlists.
-- Add optional `expected_updated` optimistic-concurrency guards for updates and deletes.
-- Add field-level readback verification details for creates and updates.
+- 查询工作项时返回真实总数，并提供有边界限制的 `offset`/`limit` 结果窗口。
+- 新增默认拒绝写入模式，通过明确的项目白名单和 LiveDoc 位置白名单限定写入范围。
+- 更新和删除操作新增可选的 `expected_updated` 乐观并发保护。
+- 创建和更新操作新增字段级回读验证明细。
 
-### Fixed
+### 修复
 
-- Keep oversized JSON text responses valid instead of truncating them into malformed JSON.
-- Report operation-specific errors and derive the MCP server version from `package.json`.
-- Correct document-tool wording and expose current write-policy state in connection status.
+- 超大 JSON 文本响应不再因截断而变成无效 JSON。
+- 错误信息明确标识失败操作，MCP 服务器版本统一从 `package.json` 获取。
+- 修正文档工具说明，并在连接状态中显示当前写入策略。
 
-### Security
+### 安全
 
-- Configure fresh installations as read-only and reject disabled or non-allowlisted writes before network mutation requests.
+- 新安装默认配置为只读；未启用写入或目标未命中白名单时，在发送网络变更请求前直接拒绝。
 
 ## [0.2.2] - 2026-08-26
 
-### Fixed
+### 修复
 
-- Replace the shell-dependent test glob with a Node-based test-file enumerator so `npm test` works on Windows and Linux with Node.js 20, 22, and 24.
+- 使用 Node.js 测试文件枚举器替代依赖 Shell 的通配符，使 `npm test` 可在 Windows 和 Linux 的 Node.js 20、22、24 环境运行。
 
 ## [0.2.1] - 2026-08-26
 
-### Fixed
+### 修复
 
-- Include `src/`, tests, `tsconfig.json`, and npm's publishable `npm-shrinkwrap.json` lockfile in the GitHub Release package so the bundled installer can run `npm ci`, compile, and test from the extracted artifact.
+- GitHub Release 包新增 `src/`、测试、`tsconfig.json` 和可发布的 `npm-shrinkwrap.json` 锁定文件，使安装器能直接从解压产物执行 `npm ci`、编译和测试。
 
 ## [0.2.0] - 2026-08-26
 
-### Added
+### 新增
 
-- Eight MCP tools for connection status, document/work-item reads, Lucene queries, document listing, creation, selective updates, and deletion.
-- Strict write confirmations bound to project and work-item identifiers.
-- Multi-project context via `project_id` or a same-origin Polarion portal URL.
-- Windows DPAPI credential setup for password and personal-access-token authentication.
-- One-command Codex installer, uninstaller, environment doctor, and reproducible npm build.
-- Unit, protocol smoke, authenticated read, and opt-in reversible write tests.
-- Public documentation, security model, functional coverage matrix, CI, and SVG architecture diagrams.
+- 提供 8 个 MCP 工具，覆盖连接状态、文档和工作项读取、Lucene 查询、文档列表、创建、选择性更新和删除。
+- 写入确认值严格绑定项目及工作项标识。
+- 支持通过 `project_id` 或同源 Polarion 门户 URL 使用多项目上下文。
+- Windows 使用 DPAPI 保存密码或个人访问令牌凭据。
+- 提供一键 Codex 安装、卸载、环境诊断和可复现的 npm 构建流程。
+- 提供单元测试、协议烟测、认证读取测试和需主动启用的可回滚写入测试。
+- 提供公开文档、安全模型、功能覆盖矩阵、持续集成和 SVG 架构图。
 
-### Security
+### 安全
 
-- Removed private server defaults, project identifiers, credentials, and machine-specific paths from distributable source.
-- Enforced HTTPS for non-local Polarion endpoints unless explicitly overridden for a trusted test system.
-- Disabled all write operations unless an exact confirmation string is supplied.
+- 从可分发源码中移除私有服务器默认值、项目标识、凭据和本机专用路径。
+- 非本地 Polarion 地址必须使用 HTTPS；仅受信任测试系统可显式覆盖。
+- 未提供精确确认字符串时，禁止所有写操作。
 
 ## [0.1.0] - 2026-08-26
 
-### Added
+### 新增
 
-- Initial read-only SOAP proof of concept.
+- 完成首个只读 SOAP 概念验证版本。
 
 [0.2.3]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.3
 [0.2.2]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.2
