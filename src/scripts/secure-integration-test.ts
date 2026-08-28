@@ -44,7 +44,7 @@ const transport = new StdioClientTransport({
   ],
   env: childEnv
 });
-const client = new Client({ name: "polarion-secure-integration-test", version: "0.3.0" });
+const client = new Client({ name: "polarion-secure-integration-test", version: "0.3.1" });
 
 try {
   await client.connect(transport);

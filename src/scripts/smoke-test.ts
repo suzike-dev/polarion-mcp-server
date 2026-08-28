@@ -13,7 +13,7 @@ const transport = new StdioClientTransport({
     POLARION_WRITES_ENABLED: "false"
   }
 });
-const client = new Client({ name: "polarion-mcp-smoke-test", version: "0.1.0" });
+const client = new Client({ name: "polarion-mcp-smoke-test", version: "0.3.1" });
 
 function schemaProperties(tool: unknown): Record<string, unknown> {
   if (!tool || typeof tool !== "object") return {};
@@ -44,6 +44,9 @@ try {
     throw new Error(`Unexpected tool list: ${JSON.stringify(names)}`);
   }
   for (const tool of tools.tools) {
+    if (!tool.description?.includes("当") || !tool.description.includes("时使用")) {
+      throw new Error(`${tool.name} description must state a concrete trigger scenario using '当...时使用'.`);
+    }
     const annotations = tool.annotations;
     if (!annotations) throw new Error(`${tool.name} is missing MCP annotations.`);
     const isRead = !["create", "update", "delete", "add_", "remove_"].some((verb) =>
@@ -82,7 +85,7 @@ try {
   if (!blockedWrite.isError || blockedText?.type !== "text" || !/writes are disabled/.test(blockedText.text)) {
     throw new Error("Write-disabled mode did not reject a create before network access.");
   }
-  process.stdout.write(`${JSON.stringify({ tools: names, annotations_verified: true, schemas_verified: true, explicit_read_only_verified: true }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ tools: names, trigger_descriptions_verified: true, annotations_verified: true, schemas_verified: true, explicit_read_only_verified: true }, null, 2)}\n`);
 } finally {
   await client.close();
 }

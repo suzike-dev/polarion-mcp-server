@@ -59,7 +59,7 @@ function newClient(): { client: Client; transport: StdioClientTransport } {
     env: childEnv
   });
   return {
-    client: new Client({ name: "polarion-live-write-self-test", version: "0.3.0" }),
+    client: new Client({ name: "polarion-live-write-self-test", version: "0.3.1" }),
     transport
   };
 }

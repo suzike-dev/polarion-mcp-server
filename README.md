@@ -1,7 +1,7 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.3.0-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.1-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
@@ -28,6 +28,8 @@
 | `polarion_add_work_item_link` | 建立两个工作项之间的追踪关系并回读验证 | 修改关系 |
 | `polarion_remove_work_item_link` | 解除指定追踪关系并回读验证 | 破坏性 |
 | `polarion_delete_work_item` | 删除工作项并识别 Polarion tombstone | 破坏性 |
+
+每个 MCP 工具的 description 同时写明“能做什么”和“什么用户诉求下应调用”，并区分容易混淆的相邻工具，帮助 Agent 正确自动选型。完整触发场景见[工具参考](docs/TOOLS.md)。
 
 完整验证边界见 [功能覆盖矩阵](docs/FUNCTIONAL-COVERAGE.md)。
 

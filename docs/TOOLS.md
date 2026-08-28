@@ -12,9 +12,15 @@ All schemas reject unknown fields. Read tools can use the configured default pro
 
 If both project fields are supplied, their project IDs must match.
 
+## 自动路由原则
+
+工具 description 既描述能力，也描述触发场景。Agent 应先根据用户意图区分：连接诊断、已知 ID 读取、条件查询、文档内盘点、新建、字段修改、关系角色查询、建立关系、解除关系和永久删除；写操作仍须用户明确提出相应变更并提供精确确认值。
+
 ## `polarion_status`
 
 Checks WSDL reachability and authenticates when credentials are available. It does not verify that every project operation is authorized.
+
+触发场景：排查连接、WSDL、认证或写入策略，或首次操作前确认环境是否可用。
 
 ## `polarion_get_document`
 
@@ -22,11 +28,15 @@ Additional field: `location` (optional only when the URL or configured default p
 
 Returns document ID, title, type, status, location, URI, and update timestamp.
 
+触发场景：用户给出 LiveDoc/Module/Wiki 链接或位置，并询问文档本身的标题、状态或位置等元数据；读取文档内需求列表时不要使用此工具。
+
 ## `polarion_list_document_requirements`
 
 Additional fields: `location`, `offset` (default 0), and `limit` (1–100, default 30).
 
 The SOAP service returns the document collection; pagination is applied before the MCP response is returned.
+
+触发场景：盘点或分页读取某个已知 LiveDoc/Module 中有哪些需求或工作项；跨文档按条件搜索时改用 `polarion_query_work_items`。
 
 ## `polarion_get_work_item`
 
@@ -34,15 +44,21 @@ Required field: `work_item_id`.
 
 Returns the normalized title, type, status, rich-text description, document position, direct links, custom fields, URI, timestamps, and tombstone state.
 
+触发场景：用户已经知道一个准确工作项 ID，并要读取其详情或追踪关系；不知道 ID、需要筛选时改用查询工具。
+
 ## `polarion_query_work_items`
 
 Required field: `query`. Optional fields: `sort`, `offset` (0–900), and `limit` (1–100).
 
 The server automatically adds a validated project clause, obtains the real total with `getWorkItemsCount`, and returns the requested window. Polarion may deny this endpoint even when direct reads are allowed.
 
+触发场景：在整个项目中按类型、状态、标题或其他 Lucene 条件搜索、筛选或分页查找工作项。
+
 ## `polarion_list_link_roles`
 
 读取项目的 `workitem-link-role` 枚举。默认隐藏已标记为 hidden 的角色；设置 `include_hidden=true` 可返回全部角色。建立关系前应先用此工具确认有效的角色 ID。
+
+触发场景：用户询问有哪些可用追踪关系，或准备建立/解除关系但尚不确定 role ID。
 
 ## `polarion_create_work_item`
 
@@ -50,27 +66,37 @@ Required fields: explicit project context, `title`, `type`, and `confirmation`. 
 
 Confirmation must be `CREATE:<projectId>`. If a wiki URL or document location is supplied, creation targets that LiveDoc; otherwise it creates a project-level work item.
 
+触发场景：用户明确要求新增需求、任务或其他工作项；修改已有工作项时不要使用此工具。
+
 ## `polarion_update_work_item`
 
 Required fields: explicit project context, `work_item_id`, and `confirmation`. At least one of `title`, `description`, `type`, or `status` is required. `expected_updated` is optional but recommended; a mismatch rejects the operation before a write request.
 
 Confirmation must be `UPDATE:<projectId>:<workItemId>`. Only supplied fields are serialized.
 
+触发场景：用户明确要求修改已有工作项的标题、描述、类型或状态；追踪关系维护应使用专用关联工具。
+
 ## `polarion_add_work_item_link`
 
 必填字段：明确项目上下文、`source_work_item_id`、`target_work_item_id`、`role` 和 `confirmation`。`expected_updated` 可选但建议提供。
 
-确认值必须是 `LINK:<projectId>:<sourceId>:<role>:<targetId>`。工具通过 WSDL 的 `addLinkedItem` 操作建立同项目追踪关系，并回读源工作项核对目标 URI 和角色。
+确认值必须是 `LINK:<projectId>:<sourceId>:<role>:<targetId>`。工具通过 WSDL 的 `addLinkedItem` 操作建立同项目追踪关系，并通过目标工作项的专用反向关联接口核对源 URI 和角色。
+
+触发场景：用户明确要求把需求、模型、测试或其他两个既有工作项按指定角色建立追踪关系。
 
 ## `polarion_remove_work_item_link`
 
 字段与建立关系工具相同。确认值必须是 `UNLINK:<projectId>:<sourceId>:<role>:<targetId>`。工具通过 `removeLinkedItem` 解除关系，并回读确认指定关系已经消失。
+
+触发场景：用户明确要求解除两个既有工作项间某个特定关系；此工具不会删除工作项本身。
 
 ## `polarion_delete_work_item`
 
 Required fields: explicit project context, `work_item_id`, and `confirmation`. `expected_updated` is optional but recommended.
 
 Confirmation must be `DELETE:<projectId>:<workItemId>`. A returned tombstone with `unresolvable=true` is a verified deletion.
+
+触发场景：用户明确要求永久删除准确指定的工作项；关闭、作废或修改状态时应使用更新工具。
 
 ## Error classes
 

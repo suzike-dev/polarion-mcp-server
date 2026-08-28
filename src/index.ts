@@ -105,7 +105,7 @@ export function createServer(): McpServer {
     {
       title: "检查 Polarion 连接",
       description:
-        "检查 Polarion SOAP WSDL 是否可访问，并在已配置凭据时验证认证；不修改 Polarion。",
+        "当用户排查 Polarion MCP 连接、WSDL、凭据认证或写入策略，或在首次操作前确认环境可用性时使用；不读取或修改业务工作项。",
       inputSchema: z.object({ response_format: responseFormatSchema }).strict(),
       annotations: readOnlyAnnotations
     },
@@ -132,7 +132,7 @@ export function createServer(): McpServer {
     {
       title: "读取 Polarion 文档元数据",
       description:
-        "读取一个 LiveDoc/Module 的元数据；可使用默认项目，也可通过 project_id 或同源 polarion_url 指定项目。",
+        "当用户提供 LiveDoc、Module 或 Wiki 链接/位置，并要查看文档标题、状态、位置等元数据时使用；若要读取文档内的需求列表，应使用 polarion_list_document_requirements。",
       inputSchema: z
         .object({
           location: z
@@ -176,7 +176,7 @@ export function createServer(): McpServer {
     {
       title: "读取 Polarion 工作项",
       description:
-        "按 ID 读取工作项，包括描述和追踪关系；不修改工作项。",
+        "当用户已知一个工作项 ID，并要查看其标题、描述、状态、字段或追踪关系时使用；若要按条件查找多个工作项，应使用 polarion_query_work_items。",
       inputSchema: z
         .object({
           work_item_id: z
@@ -217,7 +217,7 @@ export function createServer(): McpServer {
     {
       title: "查询 Polarion 工作项",
       description:
-        "执行自动限定到目标项目的 Lucene 工作项查询；只读且每次最多返回 100 项。",
+        "当用户要在整个项目中按类型、状态、标题或其他 Lucene 条件搜索、筛选或分页查找工作项时使用；已知单一工作项 ID 时应使用 polarion_get_work_item。",
       inputSchema: z
         .object({
           query: z.string().min(1).max(1000).describe("不包含项目条件的 Polarion Lucene 查询。"),
@@ -276,7 +276,7 @@ export function createServer(): McpServer {
     {
       title: "列出 Polarion 文档工作项",
       description:
-        "读取一个 Polarion LiveDoc/Module 内的工作项，结果分页返回且不修改文档。",
+        "当用户要查看、盘点或分页读取某个已知 LiveDoc/Module 中包含哪些需求或工作项时使用；跨文档条件检索应使用 polarion_query_work_items。",
       inputSchema: z
         .object({
           location: z.string().min(1).max(500).optional(),
@@ -334,7 +334,7 @@ export function createServer(): McpServer {
     {
       title: "创建 Polarion 工作项",
       description:
-        "在明确指定的项目中创建工作项；若 polarion_url 指向 Wiki 文档，则在该文档中创建。必须精确确认 CREATE:<projectId>。",
+        "当用户明确要求在某个项目或 LiveDoc 中新增需求、任务等工作项时使用；不要用于修改已有工作项。执行前必须精确确认 CREATE:<projectId>。",
       inputSchema: z
         .object({
           project_id: projectIdSchema,
@@ -399,7 +399,7 @@ export function createServer(): McpServer {
     {
       title: "修改 Polarion 工作项",
       description:
-        "修改明确指定项目中工作项的选定字段；必须精确确认 UPDATE:<projectId>:<workItemId>，未提供的字段不会发送。",
+        "当用户明确要求修改已有工作项的标题、描述、类型或状态时使用；维护追踪关系应改用关联工具。执行前必须精确确认 UPDATE:<projectId>:<workItemId>。",
       inputSchema: z
         .object({
           project_id: projectIdSchema,
@@ -471,7 +471,7 @@ export function createServer(): McpServer {
     {
       title: "列出 Polarion 追踪关系角色",
       description:
-        "读取目标项目配置的工作项链接角色。建立或解除追踪关系前应先调用此工具确认有效的 role ID。",
+        "当用户询问项目支持哪些追踪关系、需要 role ID，或准备建立/解除关系但角色不确定时使用；该工具只读，不会修改任何关系。",
       inputSchema: z
         .object({
           project_id: projectIdSchema,
@@ -522,7 +522,7 @@ export function createServer(): McpServer {
     {
       title: "建立 Polarion 工作项追踪关系",
       description:
-        "在同一项目的两个工作项之间建立指定角色的追踪关系。必须精确确认 LINK:<projectId>:<sourceId>:<role>:<targetId>，操作后回读源工作项验证链接。",
+        "当用户明确要求把需求、模型、测试或其他两个既有工作项按指定角色建立追踪关系时使用；不要用于创建或修改工作项字段。执行前必须精确确认 LINK:<projectId>:<sourceId>:<role>:<targetId>。",
       inputSchema: z
         .object({
           project_id: projectIdSchema,
@@ -588,7 +588,7 @@ export function createServer(): McpServer {
     {
       title: "解除 Polarion 工作项追踪关系",
       description:
-        "解除同一项目中两个工作项之间指定角色的追踪关系。必须精确确认 UNLINK:<projectId>:<sourceId>:<role>:<targetId>，操作后回读源工作项确认链接消失。",
+        "当用户明确要求解除两个既有工作项之间某个特定追踪关系时使用；只删除关系，不删除工作项本身。执行前必须精确确认 UNLINK:<projectId>:<sourceId>:<role>:<targetId>。",
       inputSchema: z
         .object({
           project_id: projectIdSchema,
@@ -651,7 +651,7 @@ export function createServer(): McpServer {
     {
       title: "删除 Polarion 工作项",
       description:
-        "永久删除明确指定项目中的一个工作项；必须精确确认 DELETE:<projectId>:<workItemId>。这是破坏性操作。",
+        "当用户明确要求永久删除指定工作项，而不是关闭、作废或修改状态时使用；这是破坏性操作，执行前必须精确确认 DELETE:<projectId>:<workItemId>。",
       inputSchema: z
         .object({
           project_id: projectIdSchema,

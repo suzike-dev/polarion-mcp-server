@@ -2,6 +2,19 @@
 
 本文件记录项目各版本的重要变更。记录格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.1] - 2026-08-28
+
+### 修复
+
+- 重写 11 个 MCP 工具的 description，不再只描述工具能力，同时明确用户在什么诉求和上下文下应调用该工具。
+- 增加相邻工具的选型边界，例如已知 ID 读取与条件查询、文档内盘点与全项目检索、字段修改与追踪关系维护。
+- 更正关联工具说明，实际验证使用目标工作项的专用反向关联接口，不再误写为源工作项普通回读。
+
+### 验证
+
+- MCP stdio 冒烟测试新增 description 触发场景完整性检查，确保所有工具均包含可判定的“当……时使用”路由语义。
+- 本版只修改工具元数据、文档和测试，不执行任何 Polarion 写操作，也不修改现有需求。
+
 ## [0.3.0] - 2026-08-28
 
 ### 新增
@@ -20,7 +33,7 @@
 
 - 使用目标 Polarion 的真实 WSDL 核对 `addLinkedItem`、`removeLinkedItem` 和链接角色枚举契约。
 - 真实只读认证环境成功读取 16 个追踪角色；测试子进程确认 5 类变更工具均在只读模式下于网络变更前被拒绝。
-- 正式项目未执行建立或解除追踪关系操作。
+- 隔离写入验证仅对两条自建临时 task 执行建立和解除追踪关系，随后删除临时项并独立确认残留为 0；未修改任何既有需求或既有关系。
 
 ## [0.2.4] - 2026-08-28
 
@@ -90,6 +103,7 @@
 
 - 完成首个只读 SOAP 概念验证版本。
 
+[0.3.1]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.3.1
 [0.3.0]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.3.0
 [0.2.4]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.4
 [0.2.3]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.3

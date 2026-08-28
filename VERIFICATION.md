@@ -1,13 +1,14 @@
 # 发布验证记录
 
-版本：0.3.0
+版本：0.3.1
 日期：2026-08-28
 
 ## 自动化验证
 
 - TypeScript 严格编译：通过。
 - 单元及 SOAP 契约测试：26/26 通过。
-- MCP stdio 工具发现：11 个工具名称、Schema 和副作用标注符合预期。
+- MCP stdio 工具发现：11 个工具名称、Schema、副作用标注和触发场景 description 符合预期。
+- 11 个 description 均包含“当……时使用”的可判定触发语义，并明确容易混淆工具之间的选型边界。
 - 建立链接契约：确认发送 `addLinkedItem`，源 URI、目标 URI 和角色字段符合目标 WSDL。
 - 解除链接契约：确认发送 `removeLinkedItem`，并使用该 WSDL 要求的 `linkedItemURI` 字段。
 - 链接回读：通过目标工作项的专用反向关联接口确认源 URI 与角色出现；解除后确认指定关系消失。
@@ -23,6 +24,7 @@
 - 目标项目成功读取 `workitem-link-role` 枚举，共 16 个角色：`parent`、`implements`、`refines`、`depends_on`、`duplicates`、`follow_up`、`verifies`、`assesses`、`triggered_by`、`mitigates`、`uses`、`affects`、`tracks`、`derived_from`、`branched_from`、`relates_to`。
 - 创建、修改、删除、建立链接、解除链接 5 类变更工具均使用正确确认值发起测试，但全部被测试子进程的只读策略在网络变更前拒绝。
 - 既有文档、工作项、追踪关系、附件、评论、工作流和基线均未修改。
+- v0.3.1 的真实环境复核全程强制只读，没有创建临时工作项，也没有发送任何网络写请求。
 
 ## 真实 Polarion 隔离写入验证
 

@@ -27,7 +27,7 @@ const transport = new StdioClientTransport({
   ],
   env
 });
-const client = new Client({ name: "polarion-work-item-check", version: "0.3.0" });
+const client = new Client({ name: "polarion-work-item-check", version: "0.3.1" });
 
 try {
   await client.connect(transport);
