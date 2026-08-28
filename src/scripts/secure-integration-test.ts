@@ -28,6 +28,8 @@ for (const [key, value] of Object.entries(process.env)) {
   if (typeof value === "string") childEnv[key] = value;
 }
 childEnv.POLARION_NODE_PATH = process.execPath;
+// The authenticated integration suite is intentionally read-only even though normal MCP use supports writes.
+childEnv.POLARION_WRITES_ENABLED = "false";
 
 const transport = new StdioClientTransport({
   command: "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",

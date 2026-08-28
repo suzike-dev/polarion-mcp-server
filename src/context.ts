@@ -101,15 +101,18 @@ export function requireWriteAccess(
   projectId: string,
   documentLocation?: string
 ): void {
-  if (config.writeEnabled !== true) {
+  if (config.writeEnabled === false) {
     throw new Error("Polarion writes are disabled by configuration.");
   }
-  if (!(config.writeProjectIds ?? []).includes(projectId)) {
+  const projectAllowlist = config.writeProjectIds ?? [];
+  if (projectAllowlist.length > 0 && !projectAllowlist.includes(projectId)) {
     throw new Error(`Project '${projectId}' is not in the Polarion write allowlist.`);
   }
+  const documentAllowlist = config.writeDocumentLocations ?? [];
   if (
     documentLocation !== undefined &&
-    !(config.writeDocumentLocations ?? []).includes(documentLocation)
+    documentAllowlist.length > 0 &&
+    !documentAllowlist.includes(documentLocation)
   ) {
     throw new Error(
       `Document '${documentLocation}' is not in the Polarion write document allowlist.`

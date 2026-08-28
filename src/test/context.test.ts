@@ -56,8 +56,13 @@ test("non-default document context requires a location", () => {
   assert.equal(resolveDocumentLocation(config, context, "Design/B"), "Design/B");
 });
 
-test("writes are disabled by default and constrained by project and document allowlists", () => {
-  assert.throws(() => requireWriteAccess(config, "DEFAULT_PROJECT"), /disabled/);
+test("writes are available by default and optional policy settings can restrict them", () => {
+  assert.doesNotThrow(() => requireWriteAccess(config, "DEFAULT_PROJECT"));
+
+  assert.throws(
+    () => requireWriteAccess({ ...config, writeEnabled: false }, "DEFAULT_PROJECT"),
+    /disabled/
+  );
 
   const guardedConfig: PolarionConfig = {
     ...config,
@@ -73,5 +78,9 @@ test("writes are disabled by default and constrained by project and document all
   assert.throws(
     () => requireWriteAccess(guardedConfig, "SANDBOX", "Design/Formal SWR"),
     /document allowlist/
+  );
+
+  assert.doesNotThrow(() =>
+    requireWriteAccess({ ...config, writeProjectIds: [], writeDocumentLocations: [] }, "ANY_PROJECT", "Any/Document")
   );
 });

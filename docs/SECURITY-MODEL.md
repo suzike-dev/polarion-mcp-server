@@ -17,7 +17,9 @@ Write tools require exact confirmation strings:
 
 The server rejects missing or mismatched confirmations before issuing a write request. Writes never silently fall back to the configured default project.
 
-Writes are also disabled unless `POLARION_WRITES_ENABLED=true`. Enabled writes must target a project in `POLARION_WRITE_PROJECT_IDS`; creation inside a LiveDoc additionally requires the exact location in `POLARION_WRITE_DOCUMENT_LOCATIONS`. The default installer explicitly configures read-only mode.
+Create, update, and delete are normal MCP capabilities. An administrator can explicitly set `POLARION_WRITES_ENABLED=false` to make a deployment read-only. `POLARION_WRITE_PROJECT_IDS` and `POLARION_WRITE_DOCUMENT_LOCATIONS` are optional restrictions: an empty list does not restrict normal editing, while a configured list allows only matching targets.
+
+This runtime policy is separate from test isolation. Authenticated read tests force a read-only child process. The live write self-test requires both an exact create-update-delete confirmation and `POLARION_TEST_SANDBOX_ACK=ISOLATED_DISPOSABLE:<projectId>`; it must never target existing formal requirements.
 
 Updates and deletes accept `expected_updated`. If the current Polarion timestamp differs, the operation is rejected before sending a mutation. Create and update operations compare requested fields with an independent readback and report field-level mismatches.
 

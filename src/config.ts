@@ -58,7 +58,7 @@ export function loadConfig(): PolarionConfig {
     password: optionalEnv("POLARION_PASSWORD"),
     accessToken: optionalEnv("POLARION_ACCESS_TOKEN"),
     timeoutMs,
-    writeEnabled: optionalEnv("POLARION_WRITES_ENABLED") === "true",
+    writeEnabled: optionalEnv("POLARION_WRITES_ENABLED") !== "false",
     writeProjectIds: csvEnv("POLARION_WRITE_PROJECT_IDS"),
     writeDocumentLocations: csvEnv("POLARION_WRITE_DOCUMENT_LOCATIONS")
   };

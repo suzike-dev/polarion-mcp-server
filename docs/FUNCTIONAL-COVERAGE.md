@@ -18,7 +18,7 @@ This matrix distinguishes implementation coverage from behavior that depends on 
 | Automatic active-browser association | Host orchestration | N/A | Requires a browser-capable MCP host | Conditional |
 | Password authentication | Yes | Yes | Verified on a live server | Complete |
 | PAT authentication | Yes | Yes | Server must enable `AccessToken` SOAP login | Conditional |
-| Default-deny writes and allowlists | Yes | Yes | Verified without issuing a network write | Complete |
+| Normal write capability and optional administrator restrictions | Yes | Yes | Read-only override verified without issuing a network write | Complete |
 | Update/delete optimistic concurrency | Yes | Yes | Contract-tested with stale timestamps; no production write used | Complete |
 | Create/update field readback | Yes | Yes | Contract-tested; historical disposable-item live write remains the live evidence | Complete |
 

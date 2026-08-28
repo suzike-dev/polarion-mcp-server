@@ -1,6 +1,6 @@
 # Tool reference
 
-All schemas reject unknown fields. Read tools can use the configured default project; write tools require explicit `project_id` or `polarion_url`, `POLARION_WRITES_ENABLED=true`, and a matching write allowlist.
+All schemas reject unknown fields. Read tools can use the configured default project; write tools require explicit `project_id` or `polarion_url` and an exact operation confirmation. Write capabilities are available normally. Optional administrator settings can make a deployment read-only or restrict writes to configured project and LiveDoc allowlists.
 
 ## Shared context fields
 
@@ -66,6 +66,6 @@ Confirmation must be `DELETE:<projectId>:<workItemId>`. A returned tombstone wit
 - Authorization: Polarion denies the endpoint, project, object, type, status, or workflow transition.
 - Contract: server-specific SOAP fields or operations differ from the published WSDL.
 - Confirmation: missing or mismatched write confirmation; rejected before network write.
-- Write policy: writes disabled, project absent from the allowlist, or LiveDoc location absent from the document allowlist.
+- Write policy: an administrator explicitly disabled writes, or the target is absent from a configured optional allowlist.
 - Concurrency: `expected_updated` no longer matches the current object.
 - Verification: a write executed but one or more requested fields did not match the readback.

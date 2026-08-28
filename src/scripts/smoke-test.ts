@@ -9,7 +9,8 @@ const transport = new StdioClientTransport({
     ...Object.fromEntries(
       Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === "string")
     ),
-    POLARION_BASE_URL: process.env.POLARION_BASE_URL ?? "https://polarion.invalid/polarion"
+    POLARION_BASE_URL: process.env.POLARION_BASE_URL ?? "https://polarion.invalid/polarion",
+    POLARION_WRITES_ENABLED: "false"
   }
 });
 const client = new Client({ name: "polarion-mcp-smoke-test", version: "0.1.0" });
@@ -72,7 +73,7 @@ try {
   if (!blockedWrite.isError || blockedText?.type !== "text" || !/writes are disabled/.test(blockedText.text)) {
     throw new Error("Write-disabled mode did not reject a create before network access.");
   }
-  process.stdout.write(`${JSON.stringify({ tools: names, annotations_verified: true, schemas_verified: true, writes_disabled_verified: true }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ tools: names, annotations_verified: true, schemas_verified: true, explicit_read_only_verified: true }, null, 2)}\n`);
 } finally {
   await client.close();
 }

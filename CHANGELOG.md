@@ -2,6 +2,19 @@
 
 本文件记录项目各版本的重要变更。记录格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.4] - 2026-08-28
+
+### 修复
+
+- 更正写入能力策略：创建、修改和删除默认可用，不再要求先开启全局写入开关。
+- 项目及 LiveDoc 白名单改为可选的管理员限制；未配置白名单时不阻断正常编辑。
+- 安装器不再把 MCP 固定注册为只读模式。
+
+### 安全
+
+- 保留显式目标、精确确认、乐观并发保护和写后字段回读。
+- 认证读取测试强制在只读子进程中运行；真实写入自测新增隔离且可丢弃 Sandbox 的明确确认，禁止把现有正式需求当作测试对象。
+
 ## [0.2.3] - 2026-08-28
 
 ### 新增
@@ -57,6 +70,7 @@
 
 - 完成首个只读 SOAP 概念验证版本。
 
+[0.2.4]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.4
 [0.2.3]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.3
 [0.2.2]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.2
 [0.2.1]: https://github.com/suzike/polarion-mcp-server/releases/tag/v0.2.1

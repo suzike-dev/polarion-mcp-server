@@ -402,7 +402,7 @@ export class PolarionSoapClient {
         authentication_mode: this.config.authMode,
         credentials_configured: configured,
         authenticated,
-        writes_enabled: this.config.writeEnabled === true,
+        writes_enabled: this.config.writeEnabled !== false,
         write_project_allowlist: this.config.writeProjectIds ?? [],
         write_document_allowlist: this.config.writeDocumentLocations ?? [],
         message
@@ -416,7 +416,7 @@ export class PolarionSoapClient {
         authentication_mode: this.config.authMode,
         credentials_configured: credentialsConfigured(this.config),
         authenticated: false,
-        writes_enabled: this.config.writeEnabled === true,
+        writes_enabled: this.config.writeEnabled !== false,
         write_project_allowlist: this.config.writeProjectIds ?? [],
         write_document_allowlist: this.config.writeDocumentLocations ?? [],
         message: sanitizeError(error instanceof Error ? error.message : String(error), this.config)

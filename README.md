@@ -1,7 +1,7 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.2.3-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.4-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
@@ -143,17 +143,17 @@ Host 从当前激活标签页 URL 中取得 `#/project/{projectId}/...`，再把
 
 ![Write safety gate](docs/images/write-safety.svg)
 
-从 v0.2.3 开始，写操作默认关闭。即使调用方提供了正确确认值，未显式启用并加入白名单的写请求也会在网络访问之前被拒绝：
+从 v0.2.4 开始，创建、修改和删除是 MCP 的正常能力，无需额外开启写入开关。每次写操作仍必须显式指定目标，并提供与操作对象精确绑定的确认值。
+
+管理员如需把某个部署固定为只读，或进一步限定可写范围，可以选择配置：
 
 ```powershell
-$env:POLARION_WRITES_ENABLED = "true"
-$env:POLARION_WRITE_PROJECT_IDS = "DISPOSABLE_SANDBOX"
-$env:POLARION_WRITE_DOCUMENT_LOCATIONS = "Scratch/Disposable Document" # 仅当需要写LiveDoc
+$env:POLARION_WRITES_ENABLED = "false"                  # 可选：固定为只读
+$env:POLARION_WRITE_PROJECT_IDS = "PROJECT_A,PROJECT_B" # 可选：项目白名单
+$env:POLARION_WRITE_DOCUMENT_LOCATIONS = "Design/SWR"   # 可选：LiveDoc 白名单
 ```
 
-“默认关闭”是安全初始状态，不代表 MCP 不能编辑正式需求。正常编辑时，可以为本次受控任务显式启用写入，并只把目标项目（以及需要写入的 LiveDoc 位置）加入白名单；任务结束后可恢复只读配置。项目级更新和删除受项目白名单约束，创建到 LiveDoc 还必须命中文档位置白名单。
-
-升级与真实写入自测必须使用隔离、可丢弃的 Sandbox，不得借测试修改现有正式项目。生产编辑则应同时满足：用户明确授权、目标白名单、精确确认、可用时提供 `expected_updated` 并发保护，以及写后字段回读验证。
+白名单为空时不限制正常业务项目；配置白名单后，仅允许命中的目标。升级与真实写入自测仍必须使用隔离、可丢弃的 Sandbox，不得借测试修改现有正式需求。生产编辑应满足：用户明确授权、精确确认、可用时提供 `expected_updated` 并发保护，以及写后字段回读验证。
 
 写工具不允许静默使用默认项目。必须显式传入 `project_id` 或 `polarion_url`，并提供精确确认值：
 
@@ -186,7 +186,6 @@ Windows 推荐使用安全 launcher：
 $env:POLARION_BASE_URL = "https://polarion.example.com/polarion"
 $env:POLARION_PROJECT_ID = "MY_PROJECT"          # 可选
 $env:POLARION_NODE_PATH = (Get-Command node).Source
-$env:POLARION_WRITES_ENABLED = "false"
 .\scripts\start-secure.ps1
 ```
 
@@ -242,12 +241,11 @@ $env:POLARION_TEST_WORK_ITEM_ID = "REQ-1"
 npm run integration:secure
 ```
 
-真实写入自测默认拒绝执行。只有在得到明确授权并选择可丢弃项目后才设置：
+真实写入自测与正常编辑采用不同的隔离规则。只有在得到明确授权、确认目标是可丢弃 Sandbox 后才设置：
 
 ```powershell
 $env:POLARION_TEST_PROJECT_ID = "SANDBOX_PROJECT"
-$env:POLARION_WRITES_ENABLED = "true"
-$env:POLARION_WRITE_PROJECT_IDS = "SANDBOX_PROJECT"
+$env:POLARION_TEST_SANDBOX_ACK = "ISOLATED_DISPOSABLE:SANDBOX_PROJECT"
 $env:POLARION_CONFIRM_LIVE_WRITE_TEST = "CREATE_UPDATE_DELETE:SANDBOX_PROJECT"
 npm run integration:write-self-test
 ```
