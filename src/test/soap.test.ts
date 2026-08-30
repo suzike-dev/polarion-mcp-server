@@ -75,11 +75,14 @@ test("normalizers retain read-relevant fields", () => {
     id: "Software Requirements",
     title: "Software Requirement Specification&#xFF08;&#x8F6F;&#x4EF6;&#x9700;&#x6C42;&#xFF09;",
     moduleLocation: "Requirements/Software Requirements",
+    homePageContent: { type: "text/html", content: "<p>首页</p>" },
     "@_uri": "subterra:data-service:objects:/default/doc"
   });
   assert.equal(document.module_location, "Requirements/Software Requirements");
   assert.equal(document.uri, "subterra:data-service:objects:/default/doc");
   assert.equal(document.title, "Software Requirement Specification（软件需求）");
+  assert.equal(document.home_page_content, "<p>首页</p>");
+  assert.equal(document.home_page_content_type, "text/html");
 });
 
 test("listWorkItemWorkflowActions returns available and unavailable transitions", async () => {

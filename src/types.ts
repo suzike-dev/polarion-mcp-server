@@ -243,6 +243,8 @@ export interface PolarionDocument {
   updated?: string | undefined;
   author?: PolarionUserSummary | undefined;
   updated_by?: PolarionUserSummary | undefined;
+  home_page_content?: string | undefined;
+  home_page_content_type?: string | undefined;
 }
 
 export interface PaginatedWorkItems {

@@ -1,13 +1,13 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.3.0-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.0-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
 这是一个面向需求工程、评审治理和模型追踪场景的私有 Polarion Model Context Protocol（MCP）服务器。安装到 Codex、Claude 或其他兼容 MCP 的 Agent Host 后，用户可以直接用自然语言读取、分析和维护 Polarion 项目内容；服务端通过目标 Polarion 自带的 SOAP Web Services 工作，不抓取网页、不读取浏览器 Cookie，也不绕过 Polarion 账号本身的项目权限和审计机制。
 
-在读取与分析方面，它可以从根项目组递归发现当前账号可读项目，按包含/排除规则返回项目和明确的跳过原因；可以枚举或按 Module 查询条件筛选项目中的 LiveDoc，读取文档、需求和工作项详情，并获取当前用户、项目成员、负责人、评论、审批、附件元数据、字段历史、项目基线、工作流动作和追踪角色。对于离线证据，它还可以调用 Polarion 原生 `exportDocumentToPDF` 导出完整 LiveDoc，或用 `getAttachment` 下载既有工作项附件；文件只写入隔离导出根目录，返回绝对路径、字节数和 SHA-256，同名异内容时拒绝覆盖。
+在读取与分析方面，它可以从根项目组递归发现当前账号可读项目，按包含/排除规则返回项目和明确的跳过原因；可以枚举或按 Module 查询条件筛选项目中的 LiveDoc，读取文档、需求和工作项详情，并获取当前用户、项目成员、负责人、评论、审批、附件元数据、字段历史、项目基线、工作流动作和追踪角色。对于离线证据，它既能调用 Polarion 原生 `exportDocumentToPDF` 导出完整 LiveDoc，也能生成包含文档首页、全部工作项和附件清单的确定性 JSON 快照与带 CSP 的离线 HTML，并可选择下载全部既有附件。批量导出支持 dry-run、SHA-256 计划摘要确认、运行清单、数量/容量上限、有限重试和同一 `run_id` 断点续跑。所有文件只写入隔离导出根目录，返回绝对路径、字节数和 SHA-256，同名异内容时拒绝覆盖。
 
 在写入与治理方面，它支持在项目级或指定 Polarion LiveDoc 中创建需求、任务等工作项，选择性修改已有工作项的标题、描述、类型和状态，以及在精确确认后删除指定工作项；同时支持新增和解决评论、维护负责人和审批状态、上传更新或删除附件、执行单项或批量工作流，以及建立或解除工作项之间的语义追踪关系。写入是正常业务能力，并非默认关闭；管理员仍可通过只读模式、项目白名单和文档白名单进一步限制部署范围。
 
@@ -21,7 +21,7 @@
 
 ![Polarion MCP 能力全景](docs/images/capability-overview.svg)
 
-上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，32 个工具覆盖项目发现、文档导出、需求治理全生命周期，并通过受控 SOAP 写入与 MATLAB/Simulink 外置追踪形成闭环。只读导出与 Polarion 写操作分开：导出产物受隔离根目录、路径穿越防护、哈希和拒绝冲突覆盖约束；Polarion 写操作继续使用确认、范围、漂移预检和独立回读机制。
+上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，34 个工具覆盖项目发现、结构化/批量文档导出、需求治理全生命周期，并通过受控 SOAP 写入与 MATLAB/Simulink 外置追踪形成闭环。只读 Polarion 导出与 Polarion 写操作分开：导出产物受 dry-run 摘要绑定、隔离根目录、路径穿越防护、容量上限、清单续跑、哈希和拒绝冲突覆盖约束；Polarion 写操作继续使用确认、范围、漂移预检和独立回读机制。
 
 高频写入场景中，已经支持在指定 Polarion LiveDoc 内创建需求、任务等工作项，选择性修改已有工作项，以及精确确认后删除。基于需求生成测试用例目前为部分支持：Agent 可以生成标题和描述，并按项目已有类型创建普通 `testcase` 工作项；结构化测试步骤、自定义测试字段及需求到用例的一键追踪尚未实现，不能把通用工作项创建当作完整测试用例自动化。
 
@@ -34,7 +34,7 @@
 | 连接与上下文 | `polarion_status`、`polarion_get_current_user` | 认证、策略和当前审计身份 |
 | 项目发现 | `polarion_list_accessible_projects` | 递归枚举可读项目，并返回筛选和跳过证据 |
 | 文档与需求 | `polarion_get_document`、`polarion_list_documents`、`polarion_query_documents`、`polarion_list_document_requirements`、`polarion_get_work_item`、`polarion_query_work_items` | LiveDoc 枚举、条件筛选、文档内容和工作项查询 |
-| 只读导出 | `polarion_export_document_pdf`、`polarion_get_attachment` | 原生 PDF 和既有附件下载到隔离目录，返回大小与哈希 |
+| 只读导出 | `polarion_export_document_pdf`、`polarion_export_document_snapshot`、`polarion_export_documents_batch`、`polarion_get_attachment` | 原生 PDF、确定性 JSON、离线 HTML、附件资源与可续跑批量清单 |
 | 人员 | `polarion_list_project_users`、`polarion_list_allowed_assignees`、`polarion_manage_work_item_assignee` | 成员检索与负责人维护 |
 | 评审治理 | `polarion_add_work_item_comment`、`polarion_set_comment_resolved`、`polarion_manage_work_item_approval` | 评论和审批闭环 |
 | 证据与审计 | `polarion_manage_work_item_attachment`、`polarion_get_work_item_history`、`polarion_query_baselines` | 附件维护、字段历史和基线 |
@@ -46,6 +46,14 @@
 每个 MCP 工具的 description 同时写明“能做什么”和“什么用户诉求下应调用”，并区分容易混淆的相邻工具，帮助 Agent 正确自动选型。完整触发场景见[工具参考](docs/TOOLS.md)。
 
 完整验证边界见 [功能覆盖矩阵](docs/FUNCTIONAL-COVERAGE.md)。
+
+## 结构化与批量文档导出
+
+`polarion_export_document_snapshot` 将一个 LiveDoc 导出为确定性 JSON 和离线 HTML。快照包含文档元数据、首页内容、按文档顺序排列的全部工作项、描述、关系、自定义字段和附件清单；`include_attachments=true` 时，还会逐个下载既有附件并返回每个文件的来源 URI、大小和 SHA-256。HTML 对 Polarion 内容做转义并使用限制性 CSP，不执行需求正文中可能包含的脚本或外部资源。
+
+`polarion_export_documents_batch` 采用两阶段调用：先以 `execute=false` 生成规范化计划和 64 位 SHA-256 `request_digest`，用户确认后再用相同参数、`expected_digest` 和 `run_id` 执行。每个文档独立记录成功、失败、尝试次数、工作项数、附件数和产物；不可变检查点用于中断恢复，全部完成后生成稳定 `manifest.json`。重复调用相同 `run_id` 会跳过已完成文档并复用相同内容，若计划摘要或内容发生变化则拒绝继续。
+
+批量能力默认最多 20 个文档，并可显式设置文档数、单文档/总工作项数、附件数、附件总字节数、重试次数和节流间隔。只有超时或临时传输错误会自动重试；权限、未找到、超限等错误直接进入清单，避免无意义重放。
 
 ## Simulink 与测试追踪
 
@@ -283,7 +291,7 @@ npm run build
 
 ```powershell
 npm test                 # 严格编译 + 单元/契约测试
-npm run smoke            # MCP 协议和 32 个工具清单
+npm run smoke            # MCP 协议和 34 个工具清单
 npm run integration:matlab # 隔离 MATLAB/Simulink/Requirements Toolbox 闭环
 npm audit --omit=dev --registry=https://registry.npmjs.org # 生产依赖漏洞检查
 npm run integration:matlab:matrix                         # R2023b 优先，随后验证 R2025b

@@ -3,7 +3,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import * as z from "zod/v4";
-import { writeExportArtifact } from "./artifacts.js";
+import { loadLatestBatchManifest, writeBatchManifestCheckpoint, writeExportArtifact } from "./artifacts.js";
 import { loadConfig } from "./config.js";
 import {
   requireWriteConfirmation,
@@ -22,6 +22,8 @@ import {
 } from "./format.js";
 import { PolarionSoapClient } from "./soap.js";
 import type { PaginatedWorkItems, ResponseFormat } from "./types.js";
+import { classifyExportError, createBatchManifest, createBatchPlan, makeDocumentSnapshot, renderSnapshotHtml, stableJson } from "./export.js";
+import type { BatchManifest, SnapshotFormat } from "./export.js";
 import { isSafeManagedTracePrefix, isSafeTraceUrl, normalizeTraceEntries, reconcileTraceEntries, traceBatchDigest, traceSyncDigest, urlMatchesManagedTracePrefix } from "./trace.js";
 
 const config = loadConfig();
@@ -121,12 +123,20 @@ const defaultDocumentFields = [
   "author",
   "created",
   "updated",
-  "updatedBy"
+  "updatedBy",
+  "homePageContent"
+];
+
+const documentSnapshotFields = [
+  "id", "title", "type", "status", "description", "outlineNumber", "location",
+  "created", "updated", "dueDate", "author", "assignee", "priority", "severity", "resolution",
+  "approvals", "attachments", "hyperlinks", "linkedWorkItems", "customFields"
 ];
 
 function defaultExportName(value: string | undefined, extension: string): string {
   const stem = (value?.trim() || "polarion-export")
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
+    .replace(/[^\p{L}\p{N}_.() -]+/gu, "_")
     .replace(/\s+/g, " ")
     .slice(0, 180)
     .replace(/[. ]+$/g, "") || "polarion-export";
@@ -315,6 +325,106 @@ export function createServer(): McpServer {
     }
   };
 
+  const exportDocumentSnapshot = async (input: {
+    projectId: string;
+    documentLocation: string;
+    outputDirectory?: string | undefined;
+    formats: SnapshotFormat[];
+    includeAttachments: boolean;
+    maxWorkItems: number;
+    maxAttachments: number;
+    maxAttachmentBytes: number;
+  }) => {
+    const result = await client.getDocumentWorkItems(input.projectId, input.documentLocation, documentSnapshotFields);
+    if (result.items.length > input.maxWorkItems) {
+      throw new Error(`文档工作项数量 ${result.items.length} 超过上限 ${input.maxWorkItems}。`);
+    }
+    const snapshot = makeDocumentSnapshot({
+      projectId: input.projectId,
+      documentLocation: input.documentLocation,
+      document: result.document,
+      workItems: result.items
+    });
+    const stem = defaultExportName(result.document.title ?? result.document.id ?? "polarion-document", "").replace(/\.$/, "");
+    const artifacts = [];
+    if (input.formats.includes("json")) {
+      artifacts.push(await writeExportArtifact({
+        exportRoot: config.exportRoot!,
+        outputDirectory: input.outputDirectory,
+        fileName: defaultExportName(stem, "json"),
+        data: Buffer.from(stableJson(snapshot), "utf8"),
+        sourceUri: result.document.uri
+      }));
+    }
+    if (input.formats.includes("html")) {
+      artifacts.push(await writeExportArtifact({
+        exportRoot: config.exportRoot!,
+        outputDirectory: input.outputDirectory,
+        fileName: defaultExportName(stem, "html"),
+        data: Buffer.from(renderSnapshotHtml(snapshot), "utf8"),
+        sourceUri: result.document.uri
+      }));
+    }
+    if (input.formats.includes("pdf")) {
+      if (!result.document.uri) throw new Error(`文档 '${input.documentLocation}' 未返回 URI，无法导出 PDF。`);
+      const pdf = await client.exportDocumentToPdf(result.document.uri, {
+        paperSize: "A4", orientation: "portrait", fitToPageWidth: true, generateBookmarks: true, includeHeaderFooter: true
+      });
+      if (pdf.subarray(0, 5).toString("ascii") !== "%PDF-") throw new Error("Polarion 返回内容不是有效的 PDF 文件头。");
+      artifacts.push(await writeExportArtifact({
+        exportRoot: config.exportRoot!,
+        outputDirectory: input.outputDirectory,
+        fileName: defaultExportName(stem, "pdf"),
+        data: pdf,
+        sourceUri: result.document.uri
+      }));
+    }
+
+    const attachmentArtifacts = [];
+    const skippedAttachments: Array<{ work_item_id?: string | undefined; attachment_id?: string | undefined; reason: string }> = [];
+    let attachmentBytes = 0;
+    if (input.includeAttachments) {
+      if (snapshot.counts.attachments > input.maxAttachments) {
+        throw new Error(`附件数量 ${snapshot.counts.attachments} 超过上限 ${input.maxAttachments}。`);
+      }
+      const declaredBytes = result.items.reduce((sum, item) => sum + item.attachments.reduce((child, attachment) => child + (attachment.length ?? 0), 0), 0);
+      if (declaredBytes > input.maxAttachmentBytes) {
+        throw new Error(`附件元数据总容量 ${declaredBytes} 字节超过上限 ${input.maxAttachmentBytes} 字节。`);
+      }
+      for (const item of result.items) {
+        for (const attachment of item.attachments) {
+          if (!item.uri || !item.id || !attachment.id) {
+            skippedAttachments.push({ work_item_id: item.id, attachment_id: attachment.id, reason: "missing_source_identifier" });
+            continue;
+          }
+          const content = await client.getAttachmentContent(item.uri, attachment.id);
+          if (attachmentBytes + content.byteLength > input.maxAttachmentBytes) {
+            throw new Error(`实际附件总容量超过上限 ${input.maxAttachmentBytes} 字节。`);
+          }
+          attachmentBytes += content.byteLength;
+          const attachmentStem = `${defaultExportName(attachment.id, "")}-${defaultExportName(attachment.file_name ?? attachment.title ?? "attachment", attachment.file_name ? "" : "bin")}`;
+          attachmentArtifacts.push(await writeExportArtifact({
+            exportRoot: config.exportRoot!,
+            outputDirectory: `${input.outputDirectory?.replace(/[\\/]+$/g, "") || "."}/assets/${defaultExportName(item.id, "")}`,
+            fileName: defaultExportName(attachmentStem, ""),
+            data: content,
+            sourceUri: attachment.uri ?? item.uri
+          }));
+        }
+      }
+    }
+    return {
+      project_id: input.projectId,
+      document_location: input.documentLocation,
+      document: result.document,
+      counts: snapshot.counts,
+      artifacts,
+      attachment_artifacts: attachmentArtifacts,
+      attachment_bytes: attachmentBytes,
+      skipped_attachments: skippedAttachments
+    };
+  };
+
   server.registerTool(
     "polarion_list_documents",
     {
@@ -337,6 +447,189 @@ export function createServer(): McpServer {
       annotations: readOnlyAnnotations
     },
     async (input) => queryDocuments(input, "文档查询")
+  );
+
+  server.registerTool(
+    "polarion_export_document_snapshot",
+    {
+      title: "导出 Polarion 文档结构化快照",
+      description:
+        "当用户要把一个已知 LiveDoc 的文档元数据、首页内容、全部工作项及附件清单导出为可审计 JSON/离线 HTML，或选择性下载其既有附件时使用；只读取 Polarion，产物仅写入隔离导出根目录。",
+      inputSchema: z.object({
+        location: z.string().min(1).max(500).optional(),
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        output_directory: z.string().min(1).max(500).optional().describe("POLARION_EXPORT_ROOT 下的相对目录。"),
+        formats: z.array(z.enum(["json", "html"])).min(1).max(2).default(["json", "html"]),
+        include_attachments: z.boolean().default(false),
+        max_work_items: z.number().int().min(1).max(5000).default(2000),
+        max_attachments: z.number().int().min(0).max(2000).default(200),
+        max_attachment_bytes: z.number().int().min(0).max(1_000_000_000).default(100_000_000),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: localArtifactAnnotations
+    },
+    async ({ location, project_id, polarion_url, output_directory, formats, include_attachments, max_work_items, max_attachments, max_attachment_bytes, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const documentLocation = resolveDocumentLocation(config, context, location);
+        const data = await exportDocumentSnapshot({
+          projectId: context.projectId,
+          documentLocation,
+          outputDirectory: output_directory,
+          formats: formats as SnapshotFormat[],
+          includeAttachments: include_attachments,
+          maxWorkItems: max_work_items,
+          maxAttachments: max_attachments,
+          maxAttachmentBytes: max_attachment_bytes
+        });
+        const markdown = `已只读导出结构化文档快照：${data.artifacts.map((artifact) => artifact.path).join("、")}\n\n- 工作项：${data.counts.work_items}\n- 附件清单：${data.counts.attachments}\n- 已下载附件：${data.attachment_artifacts.length}\n- 附件字节数：${data.attachment_bytes}`;
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("结构化文档快照导出", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_export_documents_batch",
+    {
+      title: "批量导出 Polarion 文档",
+      description:
+        "当用户要先预览并摘要确认一批 LiveDoc 的 JSON、HTML、PDF 或附件导出计划，再按同一 run_id 执行、失败重试或断点续跑时使用；只读取 Polarion，状态清单和文档产物仅写入隔离目录。",
+      inputSchema: z.object({
+        documents: z.array(z.object({
+          project_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/),
+          document_location: z.string().min(1).max(500)
+        }).strict()).min(1).max(50),
+        formats: z.array(z.enum(["json", "html", "pdf"])).min(1).max(3).default(["json", "html"]),
+        include_attachments: z.boolean().default(false),
+        max_documents: z.number().int().min(1).max(50).default(20),
+        max_work_items_per_document: z.number().int().min(1).max(5000).default(2000),
+        max_total_work_items: z.number().int().min(1).max(50_000).default(10_000),
+        max_attachments: z.number().int().min(0).max(5000).default(500),
+        max_attachment_bytes: z.number().int().min(0).max(2_000_000_000).default(500_000_000),
+        max_retries: z.number().int().min(0).max(3).default(1),
+        throttle_ms: z.number().int().min(0).max(5000).default(200),
+        continue_on_error: z.boolean().default(true),
+        execute: z.boolean().default(false),
+        expected_digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+        run_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/).optional(),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: localArtifactAnnotations
+    },
+    async ({ documents, formats, include_attachments, max_documents, max_work_items_per_document, max_total_work_items, max_attachments, max_attachment_bytes, max_retries, throttle_ms, continue_on_error, execute, expected_digest, run_id, response_format }) => {
+      try {
+        const { plan, digest } = createBatchPlan({
+          documents,
+          formats: formats as SnapshotFormat[],
+          includeAttachments: include_attachments,
+          limits: { max_documents, max_work_items_per_document, max_total_work_items, max_attachments, max_attachment_bytes },
+          execution: { max_retries, throttle_ms, continue_on_error }
+        });
+        const suggestedRunId = `polarion-${digest.slice(0, 12)}`;
+        if (!execute) {
+          const data = { execute: false, request_digest: digest, suggested_run_id: suggestedRunId, plan };
+          const markdown = `批量导出预览完成，尚未读取文档或写入文件。\n\n- 文档数：${plan.documents.length}\n- 格式：${plan.formats.join("、")}\n- 请求摘要：${digest}\n- 建议 run_id：${suggestedRunId}`;
+          return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+        }
+        if (!run_id) throw new Error("执行批量导出必须提供 run_id。请先 dry-run 获取 suggested_run_id。");
+        if (!expected_digest || expected_digest !== digest) throw new Error(`expected_digest 与当前计划不一致；当前摘要为 ${digest}。`);
+
+        const existingManifest = await loadLatestBatchManifest(config.exportRoot!, run_id);
+        let manifest: BatchManifest = existingManifest
+          ?? createBatchManifest(run_id, digest, plan, new Date().toISOString());
+        if (manifest.request_digest !== digest) throw new Error("run_id 已绑定其他批量计划，拒绝复用。请更换 run_id。");
+        if (stableJson(manifest.plan) !== stableJson(plan)) throw new Error("既有运行清单与当前计划内容不一致。");
+        let manifestArtifact = existingManifest
+          ? await writeBatchManifestCheckpoint({ exportRoot: config.exportRoot!, runId: run_id, manifest, final: manifest.status === "completed" })
+          : await writeBatchManifestCheckpoint({ exportRoot: config.exportRoot!, runId: run_id, manifest });
+        let totalWorkItems = manifest.entries.filter((entry) => entry.status === "completed").reduce((sum, entry) => sum + (entry.work_item_count ?? 0), 0);
+        let totalDownloadedAttachments = manifest.entries.filter((entry) => entry.status === "completed").reduce((sum, entry) => sum + (entry.downloaded_attachment_count ?? 0), 0);
+        let totalAttachmentBytes = 0;
+        for (const entry of manifest.entries.filter((candidate) => candidate.status === "completed")) {
+          for (const artifact of Array.isArray(entry.artifacts) ? entry.artifacts : []) {
+            if (artifact && typeof artifact === "object" && "attachment_bytes" in artifact) {
+              totalAttachmentBytes += Number((artifact as { attachment_bytes?: unknown }).attachment_bytes ?? 0);
+            }
+          }
+        }
+
+        for (const planItem of plan.documents) {
+          const entry = manifest.entries.find((candidate) => candidate.key === planItem.key)!;
+          if (entry.status === "completed") continue;
+          let completed = false;
+          for (let attempt = 0; attempt <= max_retries; attempt += 1) {
+            entry.attempts += 1;
+            try {
+              const remainingWorkItems = max_total_work_items - totalWorkItems;
+              if (remainingWorkItems <= 0) throw new Error(`批量工作项总数达到上限 ${max_total_work_items}。`);
+              const remainingAttachments = max_attachments - totalDownloadedAttachments;
+              const remainingAttachmentBytes = max_attachment_bytes - totalAttachmentBytes;
+              const result = await exportDocumentSnapshot({
+                projectId: planItem.project_id,
+                documentLocation: planItem.document_location,
+                outputDirectory: `${run_id}/${planItem.output_directory}`,
+                formats: plan.formats,
+                includeAttachments: include_attachments,
+                maxWorkItems: Math.min(max_work_items_per_document, remainingWorkItems),
+                maxAttachments: Math.max(0, remainingAttachments),
+                maxAttachmentBytes: Math.max(0, remainingAttachmentBytes)
+              });
+              entry.status = "completed";
+              entry.work_item_count = result.counts.work_items;
+              entry.attachment_count = result.counts.attachments;
+              entry.downloaded_attachment_count = result.attachment_artifacts.length;
+              entry.artifacts = [{ artifacts: result.artifacts, attachment_artifacts: result.attachment_artifacts, attachment_bytes: result.attachment_bytes, skipped_attachments: result.skipped_attachments }];
+              entry.error_code = undefined;
+              entry.error_message = undefined;
+              totalWorkItems += result.counts.work_items;
+              totalDownloadedAttachments += result.attachment_artifacts.length;
+              totalAttachmentBytes += result.attachment_bytes;
+              completed = true;
+              break;
+            } catch (error: unknown) {
+              entry.status = "failed";
+              entry.error_code = classifyExportError(error);
+              entry.error_message = (error instanceof Error ? error.message : String(error)).slice(0, 1000);
+              manifest.status = "partial";
+              manifestArtifact = await writeBatchManifestCheckpoint({ exportRoot: config.exportRoot!, runId: run_id, manifest });
+              if (attempt < max_retries && entry.error_code === "transient_transport") continue;
+              break;
+            }
+          }
+          manifestArtifact = await writeBatchManifestCheckpoint({ exportRoot: config.exportRoot!, runId: run_id, manifest });
+          if (!completed && !continue_on_error) break;
+          if (throttle_ms > 0) await new Promise((resolveDelay) => setTimeout(resolveDelay, throttle_ms));
+        }
+        const allCompleted = manifest.entries.every((entry) => entry.status === "completed");
+        manifest.status = allCompleted ? "completed" : "partial";
+        if (allCompleted && !manifest.completed_at) manifest.completed_at = new Date().toISOString();
+        manifestArtifact = await writeBatchManifestCheckpoint({ exportRoot: config.exportRoot!, runId: run_id, manifest, final: allCompleted });
+        const data = {
+          execute: true,
+          resumed: existingManifest !== undefined,
+          request_digest: digest,
+          manifest,
+          manifest_artifact: manifestArtifact,
+          totals: {
+            documents: manifest.entries.length,
+            completed: manifest.entries.filter((entry) => entry.status === "completed").length,
+            failed: manifest.entries.filter((entry) => entry.status === "failed").length,
+            pending: manifest.entries.filter((entry) => entry.status === "pending").length,
+            work_items: totalWorkItems,
+            attachment_inventory: manifest.entries.filter((entry) => entry.status === "completed").reduce((sum, entry) => sum + (entry.attachment_count ?? 0), 0),
+            downloaded_attachments: totalDownloadedAttachments,
+            attachment_bytes: totalAttachmentBytes
+          }
+        };
+        const markdown = `批量导出${allCompleted ? "完成" : "部分完成"}。\n\n- run_id：${run_id}\n- 成功：${data.totals.completed}/${data.totals.documents}\n- 失败：${data.totals.failed}\n- 清单：${manifestArtifact.path}\n- 请求摘要：${digest}`;
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("批量文档导出", error);
+      }
+    }
   );
 
   server.registerTool(

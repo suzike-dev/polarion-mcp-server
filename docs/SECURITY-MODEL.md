@@ -41,7 +41,9 @@ HTTPS is required for non-local Polarion servers. HTTP is accepted automatically
 
 ## Read-only export isolation
 
-Project discovery, Module queries, PDF export and attachment download never call Polarion mutation operations. PDF and attachment tools do create local artifacts, so their MCP `readOnlyHint` is false even though Polarion remains read-only; they are marked non-destructive and idempotent. Files can exist only below an absolute configured export root. Lexical paths and filesystem-resolved real paths are both checked, including rejection of symlink/junction escape. A fully written temporary file is atomically hard-linked into its final name without replacement, and a same-name different-content target is rejected. Authenticated integration tests force `POLARION_WRITES_ENABLED=false` and use a newly generated temporary export root.
+Project discovery, Module queries, PDF/snapshot/batch export and attachment download never call Polarion mutation operations. Export tools do create local artifacts, so their MCP `readOnlyHint` is false even though Polarion remains read-only; they are marked non-destructive and idempotent. Files can exist only below an absolute configured export root. Lexical paths and filesystem-resolved real paths are both checked, including rejection of symlink/junction escape. A fully written temporary file is atomically hard-linked into its final name without replacement, and a same-name different-content target is rejected.
+
+Batch dry-run creates no files and binds the normalized document set, formats, limits and execution policy into a SHA-256 digest. Execution requires the matching digest and a safe `run_id`; immutable manifest checkpoints support recovery without overwriting prior evidence, while a stable `manifest.json` is created only after full completion. Document, work-item and downloaded-attachment count/byte limits fail closed. Offline HTML escapes all Polarion rich text and applies a restrictive CSP. Authenticated integration tests force `POLARION_WRITES_ENABLED=false` and use a newly generated temporary export directory.
 
 ## Rich text
 

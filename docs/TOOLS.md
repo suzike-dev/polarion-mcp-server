@@ -56,6 +56,20 @@ Returns document ID, title, type, status, location, URI, and update timestamp.
 
 触发场景：将已知 LiveDoc 保存为原生 PDF 证据或离线文档。它不修改 Polarion，但会在隔离导出根目录创建本地文件。
 
+## `polarion_export_document_snapshot`
+
+读取已知 LiveDoc 的文档元数据、首页内容和全部工作项，生成确定性 JSON 与带限制性 CSP 的离线 HTML。`include_attachments=true` 时下载所有具备有效来源标识的既有附件；`max_work_items`、`max_attachments` 和 `max_attachment_bytes` 在写入前或逐文件写入前执行失败关闭。返回工作项/附件计数、每个产物的绝对路径、来源 URI、字节数、SHA-256 和复用状态。
+
+触发场景：需要可机读的完整需求快照、离线审查页面、附件资源包，或要为后续需求分析和测试生成固定输入时使用。它不修改 Polarion，但会创建本地隔离产物。
+
+## `polarion_export_documents_batch`
+
+接受 1–50 个明确的 `{project_id, document_location}`。`execute=false` 只规范化、排序、去重并返回完整计划的 SHA-256 摘要，不访问文档也不写文件；执行时必须回传相同参数、`expected_digest` 和安全 `run_id`。工具为每个文档创建独立目录，以不可变 `manifest-NNNNNN.json` 记录检查点，全部完成后写入稳定 `manifest.json`。相同 `run_id` 可跳过已完成项继续失败或未处理项；不同计划不得复用同一运行 ID。
+
+支持 JSON、HTML 和原生 PDF，可选批量附件下载；支持文档数、单文档/总工作项数、下载附件数、下载附件总字节数、0–3 次重试、0–5000 ms 节流和遇错继续策略。清单分别记录附件清单数量与实际下载数量。仅临时传输错误自动重试，错误清单区分权限、未找到、超限、临时传输和一般导出失败。
+
+触发场景：跨项目或同项目批量归档 LiveDoc、形成可恢复的需求证据包，或在长时间导出中需要计划确认、审计清单和断点续跑时使用。
+
 ## `polarion_get_attachment`
 
 先读取工作项并确认附件 ID 确实存在，再调用 `getAttachment` 下载内容。返回附件元数据、来源 URI、隔离文件路径、实际字节数、SHA-256 和元数据长度匹配结果。

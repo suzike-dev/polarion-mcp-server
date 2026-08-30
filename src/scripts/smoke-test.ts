@@ -35,6 +35,8 @@ try {
     "polarion_create_work_item",
     "polarion_delete_work_item",
     "polarion_export_document_pdf",
+    "polarion_export_document_snapshot",
+    "polarion_export_documents_batch",
     "polarion_get_attachment",
     "polarion_get_current_user",
     "polarion_get_document",
@@ -70,7 +72,7 @@ try {
     }
     const annotations = tool.annotations;
     if (!annotations) throw new Error(`${tool.name} is missing MCP annotations.`);
-    const createsLocalArtifact = ["polarion_export_document_pdf", "polarion_get_attachment"].includes(tool.name);
+    const createsLocalArtifact = ["polarion_export_document_pdf", "polarion_export_document_snapshot", "polarion_export_documents_batch", "polarion_get_attachment"].includes(tool.name);
     const isRead = !createsLocalArtifact && !["create", "update", "delete", "add_", "remove_", "set_", "perform_", "manage_", "batch_workflow", "batch_simulink_trace", "sync_simulink_trace"].some((verb) =>
       tool.name.includes(verb)
     );
@@ -89,6 +91,8 @@ try {
   const addLinkTool = tools.tools.find((tool) => tool.name === "polarion_add_work_item_link");
   const workflowTool = tools.tools.find((tool) => tool.name === "polarion_perform_work_item_action");
   const pdfExportTool = tools.tools.find((tool) => tool.name === "polarion_export_document_pdf");
+  const snapshotExportTool = tools.tools.find((tool) => tool.name === "polarion_export_document_snapshot");
+  const batchExportTool = tools.tools.find((tool) => tool.name === "polarion_export_documents_batch");
   const attachmentDownloadTool = tools.tools.find((tool) => tool.name === "polarion_get_attachment");
   if (!Object.hasOwn(schemaProperties(queryTool), "offset")) {
     throw new Error("polarion_query_work_items must expose offset pagination.");
@@ -102,8 +106,37 @@ try {
   if (!Object.hasOwn(schemaProperties(workflowTool), "action_id") || !Object.hasOwn(schemaProperties(workflowTool), "expected_updated")) {
     throw new Error("polarion_perform_work_item_action must expose action_id and expected_updated.");
   }
-  if (!Object.hasOwn(schemaProperties(pdfExportTool), "output_directory") || !Object.hasOwn(schemaProperties(attachmentDownloadTool), "output_directory")) {
+  if (!Object.hasOwn(schemaProperties(pdfExportTool), "output_directory") || !Object.hasOwn(schemaProperties(snapshotExportTool), "output_directory") || !Object.hasOwn(schemaProperties(attachmentDownloadTool), "output_directory")) {
     throw new Error("Read-only export tools must expose an isolated relative output_directory.");
+  }
+  if (!Object.hasOwn(schemaProperties(batchExportTool), "expected_digest") || !Object.hasOwn(schemaProperties(batchExportTool), "run_id") || !Object.hasOwn(schemaProperties(batchExportTool), "execute")) {
+    throw new Error("Batch export must expose dry-run, digest binding and resumable run_id controls.");
+  }
+  const batchArguments = {
+    documents: [{ project_id: "SANDBOX", document_location: "Requirements/Test" }],
+    formats: ["json"],
+    include_attachments: false,
+    max_documents: 1,
+    max_work_items_per_document: 10,
+    max_total_work_items: 10,
+    max_attachments: 0,
+    max_attachment_bytes: 0,
+    max_retries: 0,
+    throttle_ms: 0,
+    continue_on_error: true,
+    response_format: "json"
+  };
+  const batchPreview = await client.callTool({ name: "polarion_export_documents_batch", arguments: { ...batchArguments, execute: false } });
+  if (batchPreview.isError || typeof (batchPreview.structuredContent as { request_digest?: unknown } | undefined)?.request_digest !== "string") {
+    throw new Error("Batch export dry-run must work without Polarion network access.");
+  }
+  const rejectedBatch = await client.callTool({
+    name: "polarion_export_documents_batch",
+    arguments: { ...batchArguments, execute: true, expected_digest: "0".repeat(64), run_id: "smoke-mismatch" }
+  });
+  const rejectedBatchText = rejectedBatch.content.find((block) => block.type === "text");
+  if (!rejectedBatch.isError || rejectedBatchText?.type !== "text" || !/expected_digest/.test(rejectedBatchText.text)) {
+    throw new Error("Batch export did not reject a mismatched execution digest before network access.");
   }
   const blockedWrite = await client.callTool({
     name: "polarion_create_work_item",

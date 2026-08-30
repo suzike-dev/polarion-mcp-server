@@ -23,6 +23,8 @@ function structured(result: unknown): UnknownRecord {
 const projectId = process.env.POLARION_TEST_PROJECT_ID?.trim();
 const documentLocation = process.env.POLARION_TEST_DOCUMENT_LOCATION?.trim();
 const workItemId = process.env.POLARION_TEST_WORK_ITEM_ID?.trim();
+const isolatedRun = `secure-${Date.now()}`;
+const includeDocumentAttachments = process.env.POLARION_TEST_INCLUDE_DOCUMENT_ATTACHMENTS === "true";
 const wrapper = fileURLToPath(new URL("../../scripts/start-secure.ps1", import.meta.url));
 const childEnv: Record<string, string> = {};
 for (const [key, value] of Object.entries(process.env)) {
@@ -216,13 +218,74 @@ try {
       arguments: {
         project_id: projectId,
         location: documentLocation,
-        output_directory: "secure-integration",
+        output_directory: `${isolatedRun}/pdf`,
         file_name: "document.pdf",
         response_format: "json"
       }
     }, { timeout: 120_000 }));
     if (!isRecord(pdfExport.artifact) || typeof pdfExport.artifact.sha256 !== "string") {
       throw new Error("PDF export did not return a verified artifact.");
+    }
+    const snapshotExport = structured(await client.callTool({
+      name: "polarion_export_document_snapshot",
+      arguments: {
+        project_id: projectId,
+        location: documentLocation,
+        output_directory: `${isolatedRun}/snapshot`,
+        formats: ["json", "html"],
+        include_attachments: includeDocumentAttachments,
+        max_work_items: 5000,
+        max_attachments: 200,
+        max_attachment_bytes: 100_000_000,
+        response_format: "json"
+      }
+    }, { timeout: 180_000 }));
+    if (!Array.isArray(snapshotExport.artifacts) || snapshotExport.artifacts.length !== 2) {
+      throw new Error("Structured snapshot did not return JSON and HTML artifacts.");
+    }
+    const batchArguments = {
+      documents: [{ project_id: projectId, document_location: documentLocation }],
+      formats: ["json"],
+      include_attachments: false,
+      max_documents: 1,
+      max_work_items_per_document: 5000,
+      max_total_work_items: 5000,
+      max_attachments: 0,
+      max_attachment_bytes: 0,
+      max_retries: 0,
+      throttle_ms: 0,
+      continue_on_error: true,
+      response_format: "json"
+    };
+    const batchPreview = structured(await client.callTool({
+      name: "polarion_export_documents_batch", arguments: { ...batchArguments, execute: false }
+    }));
+    if (typeof batchPreview.request_digest !== "string" || typeof batchPreview.suggested_run_id !== "string") {
+      throw new Error("Batch dry-run did not return a request digest and run_id suggestion.");
+    }
+    const batchExport = structured(await client.callTool({
+      name: "polarion_export_documents_batch",
+      arguments: {
+        ...batchArguments,
+        execute: true,
+        expected_digest: batchPreview.request_digest,
+        run_id: `${isolatedRun}-batch`
+      }
+    }, { timeout: 180_000 }));
+    if (!isRecord(batchExport.manifest) || batchExport.manifest.status !== "completed" || !isRecord(batchExport.manifest_artifact)) {
+      throw new Error("Batch export did not complete with a persisted manifest.");
+    }
+    const batchResume = structured(await client.callTool({
+      name: "polarion_export_documents_batch",
+      arguments: {
+        ...batchArguments,
+        execute: true,
+        expected_digest: batchPreview.request_digest,
+        run_id: `${isolatedRun}-batch`
+      }
+    }, { timeout: 180_000 }));
+    if (!isRecord(batchResume.manifest_artifact) || batchResume.manifest_artifact.reused !== true) {
+      throw new Error("Completed batch resume did not reuse the immutable final manifest.");
     }
     documentSummary = {
       id_present: typeof document.id === "string",
@@ -231,7 +294,15 @@ try {
       listed_document_count: documents.count,
       queried_document_count: queriedDocuments.count,
       pdf_bytes: pdfExport.artifact.bytes,
-      pdf_sha256_present: true
+      pdf_sha256_present: true,
+      snapshot_artifact_count: snapshotExport.artifacts.length,
+      snapshot_work_item_count: isRecord(snapshotExport.counts) ? snapshotExport.counts.work_items : undefined,
+      snapshot_attachment_inventory_count: isRecord(snapshotExport.counts) ? snapshotExport.counts.attachments : undefined,
+      snapshot_downloaded_attachment_count: Array.isArray(snapshotExport.attachment_artifacts) ? snapshotExport.attachment_artifacts.length : 0,
+      snapshot_attachment_bytes: snapshotExport.attachment_bytes,
+      batch_status: batchExport.manifest.status,
+      batch_digest_bound: batchExport.request_digest === batchPreview.request_digest,
+      batch_resume_reused_manifest: batchResume.manifest_artifact.reused
     };
   }
 
@@ -279,7 +350,7 @@ try {
             project_id: projectId,
             work_item_id: workItemId,
             attachment_id: firstAttachment.id,
-            output_directory: "secure-integration",
+            output_directory: `${isolatedRun}/work-item-attachment`,
             response_format: "json"
           }
         }));
@@ -335,7 +406,7 @@ try {
             project_id: projectId,
             work_item_id: candidate.id,
             attachment_id: metadata.id,
-            output_directory: "secure-integration",
+            output_directory: `${isolatedRun}/attachment-search`,
             response_format: "json"
           }
         }, { timeout: 120_000 }));

@@ -353,6 +353,7 @@ export function normalizeWorkItem(value: unknown): PolarionWorkItem {
 
 export function normalizeDocument(value: unknown): PolarionDocument {
   const item = isRecord(value) ? value : {};
+  const homePageContent = textObject(item.homePageContent);
   return {
     id: stringValue(item.id),
     title: stringValue(item.title),
@@ -367,7 +368,9 @@ export function normalizeDocument(value: unknown): PolarionDocument {
     created: stringValue(item.created),
     updated: stringValue(item.updated),
     author: normalizeUser(item.author),
-    updated_by: normalizeUser(item.updatedBy)
+    updated_by: normalizeUser(item.updatedBy),
+    home_page_content: homePageContent.content,
+    home_page_content_type: homePageContent.type
   };
 }
 
