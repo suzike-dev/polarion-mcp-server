@@ -83,6 +83,32 @@ export interface PolarionCustomField {
   value: unknown;
 }
 
+export interface PolarionCustomFieldDefinition {
+  id: string;
+  name?: string | undefined;
+  description?: string | undefined;
+  type?: string | undefined;
+  multi: boolean;
+  required: boolean;
+  depends_on?: string | undefined;
+  default_value?: unknown;
+}
+
+export interface PolarionCustomFieldInput {
+  key: string;
+  value_type: "string" | "text" | "boolean" | "integer" | "enum" | "date";
+  value: string | boolean | number;
+}
+
+export interface CustomFieldMutationResult {
+  operation: "set_custom_fields";
+  project_id: string;
+  work_item_id: string;
+  executed: boolean;
+  verified: boolean;
+  fields: Array<{ key: string; verified: boolean; actual?: unknown }>;
+}
+
 export interface PolarionUserSummary {
   id?: string | undefined;
   name?: string | undefined;

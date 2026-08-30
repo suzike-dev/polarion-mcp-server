@@ -32,10 +32,13 @@ try {
     "polarion_add_work_item_link",
     "polarion_batch_simulink_trace",
     "polarion_batch_workflow",
+    "polarion_create_testcases_batch",
     "polarion_create_work_item",
     "polarion_delete_work_item",
     "polarion_export_document",
     "polarion_export_document_assets",
+    "polarion_export_document_baseline",
+    "polarion_export_document_docx",
     "polarion_export_document_markdown",
     "polarion_export_document_pdf",
     "polarion_export_document_snapshot",
@@ -50,6 +53,7 @@ try {
     "polarion_get_work_item_history",
     "polarion_list_accessible_projects",
     "polarion_list_allowed_assignees",
+    "polarion_list_custom_field_definitions",
     "polarion_list_document_requirements",
     "polarion_list_documents",
     "polarion_list_link_roles",
@@ -63,10 +67,12 @@ try {
     "polarion_perform_work_item_action",
     "polarion_query_baselines",
     "polarion_query_documents",
+    "polarion_query_documents_baseline",
     "polarion_query_work_items",
     "polarion_remove_work_item_link",
     "polarion_select_latest_srs",
     "polarion_set_comment_resolved",
+    "polarion_set_work_item_custom_fields",
     "polarion_status",
     "polarion_sync_simulink_trace",
     "polarion_update_work_item",
@@ -81,7 +87,7 @@ try {
     }
     const annotations = tool.annotations;
     if (!annotations) throw new Error(`${tool.name} is missing MCP annotations.`);
-    const createsLocalArtifact = ["polarion_export_document", "polarion_export_document_assets", "polarion_export_document_markdown", "polarion_export_document_pdf", "polarion_export_document_snapshot", "polarion_export_documents_batch", "polarion_generate_evidence_report", "polarion_get_attachment"].includes(tool.name);
+    const createsLocalArtifact = ["polarion_export_document", "polarion_export_document_assets", "polarion_export_document_baseline", "polarion_export_document_docx", "polarion_export_document_markdown", "polarion_export_document_pdf", "polarion_export_document_snapshot", "polarion_export_documents_batch", "polarion_generate_evidence_report", "polarion_get_attachment"].includes(tool.name);
     const isRead = !createsLocalArtifact && !["create", "update", "delete", "add_", "remove_", "set_", "perform_", "manage_", "batch_workflow", "batch_simulink_trace", "sync_simulink_trace"].some((verb) =>
       tool.name.includes(verb)
     );

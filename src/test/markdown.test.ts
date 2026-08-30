@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildEvidenceReport, renderEvidenceMarkdown } from "../evidence.js";
+import { renderDocumentDocx, validateDocx } from "../docx.js";
 import { makeDocumentSnapshot, renderSnapshotHtml } from "../export.js";
 import { htmlToMarkdown, renderDocumentMarkdown, sanitizePolarionHtml, validateMarkdown } from "../markdown.js";
 import type { MarkdownAsset } from "../markdown.js";
@@ -94,4 +95,18 @@ test("evidence report validates formats and renders a hash inventory", () => {
   assert.equal(report.counts.invalid_artifacts, 1);
   assert.equal(report.counts.work_items, 1);
   assert.match(renderEvidenceMarkdown(report), /SHA-256/);
+});
+
+test("DOCX export produces a valid Open XML package with tables and embedded images", async () => {
+  const snapshot = makeDocumentSnapshot({
+    projectId: "P1", documentLocation: "Design/SWR", document,
+    workItems: [{ ...item, description: '<p>正文</p><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><img src="diagram.png" alt="框图">' }]
+  });
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const docx = await renderDocumentDocx(snapshot, [{ ...asset, original_file_name: "diagram.png", data: png }]);
+  const validation = validateDocx(docx);
+  assert.equal(validation.valid, true);
+  assert.ok(validation.embedded_image_count >= 1);
+  const evidence = buildEvidenceReport({ generatedAt: "2026-08-30T00:00:00Z", artifacts: [{ path: "document.docx", bytes: docx }] });
+  assert.equal(evidence.artifacts[0]?.validation, "docx_openxml_valid");
 });

@@ -55,6 +55,12 @@
 | `polarion_manage_work_item_attachment` | Yes | Yes | 临时项完成创建、更新、删除及回读 | Complete |
 | `polarion_get_work_item_history` | Yes | Yes | `SPE-520` 返回 4 条真实变更记录 | Complete |
 | `polarion_query_baselines` | Yes | Yes | 真实项目返回 1 条基线 | Complete |
+| `polarion_query_documents_baseline` | Yes | Yes | revision 47767 返回 10 个历史 LiveDoc | Complete |
+| `polarion_export_document_baseline` | Yes | Yes | 完整 SWR 基线 JSON/DOCX 导出，Open XML 校验通过 | Complete |
+| `polarion_export_document_docx` | Yes | Yes | 435 项 SWR 生成 DOCX，Open XML 校验通过 | Complete |
+| `polarion_list_custom_field_definitions` | Yes | WSDL/只读保护 | 读取类型级自定义字段定义 | Complete |
+| `polarion_set_work_item_custom_fields` | Yes | 强制只读拒绝 | 类型门禁、转义和逐字段回读 | Complete; live write requires disposable sandbox |
+| `polarion_create_testcases_batch` | Yes | 强制只读部署 | 摘要预检、结构化步骤、自定义字段和需求追踪 | Complete; live write requires disposable sandbox |
 | `polarion_batch_workflow` 预检 | Yes | Yes | 隔离临时项完成动作可用性预检 | Complete |
 | `polarion_batch_workflow` 执行 | Yes | Yes | 请求抵达真实业务流程，但因负责人/解决结果必填条件被拒绝；未修改既有项 | Partial |
 | `polarion_manage_simulink_trace` | Yes | Yes | 临时项完成超链接新增、回读、解除和消失确认 | Complete |

@@ -1,7 +1,7 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.6.0-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.7.0-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
@@ -17,15 +17,15 @@
 
 对于 MATLAB/Simulink，它提供 Polarion ↔ Simulink 外置追踪桥接：可以给单个工作项维护安全模型导航链接，最多批量处理 100 条映射，也可以根据声明式清单识别需要新增、删除、变更或人工处理的冲突。配套 MATLAB helpers 支持 ReqIF/ReqIFZ 引用需求导入、模型元素 `Implement` 链接、Simulink Test 用例 `Verify` 链接、覆盖审计、清单导出和追踪矩阵；链接保存在外部 `.slmx` 中，避免为了追踪改写正式 `.slx`。集成测试覆盖 MATLAB R2023b 和 R2025b，自动发现时优先 R2023b。
 
-当前边界也明确保留：基于需求自动编写测试用例仍为部分支持。Agent 可以生成标题和描述，并使用通用创建工具写成项目允许的 `testcase` 工作项，但结构化测试步骤、自定义测试字段以及需求到用例的一键批量生成和追踪尚未作为专用 MCP 能力打通。DOCX 原生导出、固定 Polarion baseline revision 的文档导出，以及跨文档知识图谱也尚未实现。
+v1.7.0 已补齐三个关键闭环：原生 DOCX 生成与 Open XML 校验；固定 Polarion baseline revision 的历史 LiveDoc 查询和 JSON/HTML/Markdown/DOCX 导出；结构化测试步骤、自定义字段、批量测试用例创建和需求追踪。测试用例写入会先读取项目真实字段定义与链接角色，默认只返回绑定摘要的预检计划，执行时要求相同摘要、精确确认、写入权限和逐项回读。当前仍未实现跨文档知识图谱；由于目标 SOAP 接口无法固定 revision，基线 PDF 和历史附件字节会失败关闭。
 
 > Windows 提供一键安装和 DPAPI 凭据加密。Linux/macOS 可以使用 Node.js 与环境变量手动运行。仓库不包含任何账号、密码、token、cookie、私有服务器地址、项目 ID 或需求正文。
 
 ![Polarion MCP 能力全景](docs/images/capability-overview.svg)
 
-上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，43 个工具覆盖项目层级发现、项目内容摘要、SRS 候选识别与阶段选择、PDF/JSON/HTML/Markdown/附件统一导出、质量门禁、证据报告、需求治理全生命周期，并通过受控 SOAP 写入与 MATLAB/Simulink 外置追踪形成闭环。只读 Polarion 导出与 Polarion 写操作分开：导出产物受 dry-run 摘要绑定、隔离根目录、路径穿越防护、容量上限、清单续跑、格式校验、哈希和拒绝冲突覆盖约束；Polarion 写操作继续使用确认、范围、漂移预检和独立回读机制。
+上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，49 个工具覆盖项目发现、SRS 选优、PDF/JSON/HTML/Markdown/DOCX/附件统一导出、历史基线、结构化测试用例、质量门禁、需求治理和 MATLAB/Simulink 外置追踪。导出产物受隔离根目录、容量上限、格式校验、哈希和拒绝冲突覆盖约束；Polarion 写操作使用确认、范围、漂移预检和独立回读机制。
 
-高频写入场景中，已经支持在指定 Polarion LiveDoc 内创建需求、任务等工作项，选择性修改已有工作项，以及精确确认后删除。基于需求生成测试用例目前为部分支持：Agent 可以生成标题和描述，并按项目已有类型创建普通 `testcase` 工作项；结构化测试步骤、自定义测试字段及需求到用例的一键追踪尚未实现，不能把通用工作项创建当作完整测试用例自动化。
+高频写入场景中，支持在指定 Polarion LiveDoc 内创建、修改或删除工作项；也支持读取真实自定义字段定义、类型安全写入字段，以及批量创建测试用例、用结构化表格保存步骤并自动关联需求。批量创建默认 `execute=false`，正式执行必须通过完整预检并提交摘要绑定的确认串。
 
 ## 主要能力
 
@@ -302,7 +302,7 @@ npm run build
 
 ```powershell
 npm test                 # 严格编译 + 单元/契约测试
-npm run smoke            # MCP 协议和 43 个工具清单
+npm run smoke            # MCP 协议和 49 个工具清单
 npm run integration:matlab # 隔离 MATLAB/Simulink/Requirements Toolbox 闭环
 npm audit --omit=dev --registry=https://registry.npmjs.org # 生产依赖漏洞检查
 npm run integration:matlab:matrix                         # R2023b 优先，随后验证 R2025b

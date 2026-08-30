@@ -1,7 +1,17 @@
 # 发布验证记录
 
-版本：1.6.0
+版本：1.7.0
 日期：2026-08-30
+
+## v1.7.0 DOCX、历史基线与结构化测试用例
+
+- 两轮 `npm run verify`：81/81 单元与 SOAP 契约测试、49 工具 stdio smoke、8 张 SVG、源码安全扫描和 Git 历史扫描全部通过；`git diff --check` 通过。
+- npm 官方审计端点返回 0 个漏洞；`npm pack --dry-run` 成功，包版本为 1.7.0。
+- 目标 Polarion 以 `POLARION_WRITES_ENABLED=false` 强制只读：56 个可访问项目、8 个项目组；BE14 10 个 LiveDoc、563 个文档工作项，完整 SWR 为 435 项。
+- 历史基线 revision `47767` 返回 10 个 LiveDoc；完整 SWR 的基线 JSON/DOCX 导出成功，Open XML 校验通过。现场发现并修正目标服务字段选择键应为 `module`、返回属性为 `moduleURI`。
+- HEAD 统一导出生成 JSON/HTML/Markdown/DOCX；Markdown 工作项覆盖率 100%、缺图 0，DOCX 校验通过。所有已确认写工具（含自定义字段写入）均在访问正式工作项前被只读策略拒绝。
+- MATLAB R2023b（优先）与 R2025b 均使用 MATLAB MCP、代码分析和 Simulink Agentic Toolkit 完成隔离追踪测试；两版均验证幂等、错误工件拒绝、无效 Implement/Verify 拒绝和空清单。
+- 结构化测试用例真实写入未在正式项目执行；写路径由契约测试覆盖，现场仅验证正式项目只读拒绝。真实写闭环必须使用可丢弃 Sandbox 并清理。
 
 ## v1.6.0 统一导出、Markdown 质量与证据闭环
 

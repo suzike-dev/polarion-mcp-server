@@ -238,7 +238,16 @@ Confirmation must be `DELETE:<projectId>:<workItemId>`. A returned tombstone wit
 - `polarion_manage_work_item_approval`：增加审批人、设置审批状态或移除审批人；确认值为 `APPROVAL:<projectId>:<workItemId>:<operation>:<userId>:<status-or-none>`。
 - `polarion_manage_work_item_attachment`：创建、替换或删除验证证据附件；内容使用 Base64，确认值为 `ATTACHMENT:<projectId>:<workItemId>:<operation>:<attachmentId-or-new>`。
 - `polarion_get_work_item_history`：读取 revision、操作者、时间和字段前后值，用于变更影响分析。
-- `polarion_query_baselines`：按 Polarion 查询表达式读取基线；v1.0.0 不提供基线写入。
+- `polarion_query_baselines`：按 Polarion 查询表达式读取基线；不提供基线写入。
+- `polarion_query_documents_baseline`：按明确 revision 查询当时存在的 LiveDoc。
+- `polarion_export_document_baseline`：从历史 module/work-item 查询生成 JSON、HTML、Markdown、DOCX；拒绝无法固定 revision 的 PDF 和附件字节。
+
+## DOCX 与结构化测试用例
+
+- `polarion_export_document_docx`：将 LiveDoc 生成 Word Open XML，保留章节、元数据、表格和可用图片，并校验包结构与媒体清单。
+- `polarion_list_custom_field_definitions`：读取某工作项类型真实配置的字段 ID、名称、类型、必填和多值属性。
+- `polarion_set_work_item_custom_fields`：类型校验后写入一个或多个字段，并逐字段回读。
+- `polarion_create_testcases_batch`：默认只预检；核对字段、角色和需求后，以摘要确认批量创建测试用例、写入步骤并建立需求关系。
 
 以上工具分别在用户明确要求维护审批/附件，或审计变更历史和版本基准时触发。附件删除、审批移除仍受目标 Polarion 权限和审计规则约束。
 

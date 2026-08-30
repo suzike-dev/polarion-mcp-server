@@ -47,7 +47,7 @@ const transport = new StdioClientTransport({
   ],
   env: childEnv
 });
-const client = new Client({ name: "polarion-secure-integration-test", version: "1.6.0" });
+const client = new Client({ name: "polarion-secure-integration-test", version: "1.7.0" });
 
 try {
   await client.connect(transport);
@@ -155,6 +155,10 @@ try {
         arguments: { project_id: projectId, work_item_id: dummyId, title: "must not be sent", confirmation: `UPDATE:${projectId}:${dummyId}` }
       },
       {
+        name: "polarion_set_work_item_custom_fields",
+        arguments: { project_id: projectId, work_item_id: dummyId, fields: [{ key: "never", value_type: "string", value: "never" }], confirmation: `CUSTOM_FIELDS:${projectId}:${dummyId}` }
+      },
+      {
         name: "polarion_delete_work_item",
         arguments: { project_id: projectId, work_item_id: dummyId, confirmation: `DELETE:${projectId}:${dummyId}` }
       },
@@ -248,7 +252,22 @@ try {
       name: "polarion_query_baselines",
       arguments: { query: `project.id:${projectId}`, sort: "name", response_format: "json" }
     }));
-    baselineSummary = { count: baselines.count };
+    const firstBaseline = Array.isArray(baselines.baselines) ? baselines.baselines.find(isRecord) : undefined;
+    baselineSummary = { count: baselines.count, first_base_revision: firstBaseline?.base_revision };
+    if (typeof firstBaseline?.base_revision === "string") {
+      const baselineDocuments = structured(await client.callTool({
+        name: "polarion_query_documents_baseline",
+        arguments: { project_id: projectId, baseline_revision: firstBaseline.base_revision, limit: 100, response_format: "json" }
+      }, { timeout: 180_000 }));
+      baselineSummary.document_count = baselineDocuments.count;
+      if (documentLocation && Array.isArray(baselineDocuments.documents) && baselineDocuments.documents.some((entry) => isRecord(entry) && (entry.module_location === documentLocation || entry.location === documentLocation))) {
+        const baselineExport = structured(await client.callTool({
+          name: "polarion_export_document_baseline",
+          arguments: { project_id: projectId, location: documentLocation, baseline_revision: firstBaseline.base_revision, output_directory: `${isolatedRun}/baseline`, formats: ["json", "docx"], max_work_items: 5000, max_project_work_items: 10000, response_format: "json" }
+        }, { timeout: 300_000, maxTotalTimeout: 420_000 }));
+        baselineSummary.exported = baselineExport.source_revision === "baseline" && isRecord(baselineExport.docx_validation) && baselineExport.docx_validation.valid === true;
+      }
+    }
   }
 
   let documentSummary: UnknownRecord | undefined;
@@ -315,7 +334,7 @@ try {
         project_id: projectId,
         location: documentLocation,
         output_directory: `${isolatedRun}/unified`,
-        formats: ["json", "html", "markdown"],
+        formats: ["json", "html", "markdown", "docx"],
         output_profile: "obsidian_swrs_wiki",
         include_attachments: includeDocumentAttachments,
         generate_evidence_report: true,
@@ -325,7 +344,7 @@ try {
         response_format: "json"
       }
     }, { timeout: 300_000, maxTotalTimeout: 420_000 }));
-    if (!Array.isArray(unifiedExport.artifacts) || !isRecord(unifiedExport.markdown_quality) || unifiedExport.markdown_quality.passed !== true || !isRecord(unifiedExport.evidence)) {
+    if (!Array.isArray(unifiedExport.artifacts) || !isRecord(unifiedExport.markdown_quality) || unifiedExport.markdown_quality.passed !== true || !isRecord(unifiedExport.evidence) || !isRecord(unifiedExport.docx_validation) || unifiedExport.docx_validation.valid !== true) {
       throw new Error("Unified export did not return Markdown quality and evidence closure.");
     }
     const markdownArtifact = unifiedExport.artifacts.find((artifact) => isRecord(artifact) && typeof artifact.file_name === "string" && artifact.file_name.endsWith(".md"));
@@ -423,6 +442,7 @@ try {
       unified_artifact_count: unifiedExport.artifacts.length,
       unified_asset_count: Array.isArray(unifiedExport.attachment_artifacts) ? unifiedExport.attachment_artifacts.length : 0,
       unified_markdown_quality_passed: unifiedExport.markdown_quality.passed,
+      unified_docx_openxml_valid: unifiedExport.docx_validation.valid,
       unified_work_item_coverage: unifiedExport.markdown_quality.work_item_coverage,
       unified_broken_images: Array.isArray(unifiedExport.markdown_quality.broken_image_references) ? unifiedExport.markdown_quality.broken_image_references.length : undefined,
       standalone_evidence_work_item_coverage: standaloneEvidence.report.completeness.work_item_coverage,

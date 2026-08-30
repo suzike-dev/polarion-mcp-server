@@ -3,12 +3,15 @@ import { credentialsConfigured } from "./config.js";
 import type {
   CommentMutationResult,
   ConnectionStatus,
+  CustomFieldMutationResult,
   PolarionConfig,
   PolarionApproval,
   PolarionAttachment,
   PolarionBaseline,
   PolarionComment,
   PolarionCustomField,
+  PolarionCustomFieldDefinition,
+  PolarionCustomFieldInput,
   PolarionDocument,
   PolarionEnumOption,
   PolarionHistoryChange,
@@ -227,6 +230,68 @@ function normalizeCustomFields(value: unknown): PolarionCustomField[] {
     .filter(isRecord)
     .map((field) => ({ key: stringValue(field.key) ?? "", value: field.value }))
     .filter((field) => field.key.length > 0);
+}
+
+function normalizeCustomFieldValue(value: unknown): unknown {
+  if (isRecord(value)) {
+    const text = textObject(value);
+    if (text.content !== undefined) return { type: text.type, content: text.content };
+    const id = enumId(value);
+    if (id !== undefined) return id;
+    const primitiveValue = primitive(value);
+    if (primitiveValue !== undefined) return primitiveValue;
+  }
+  return primitive(value) ?? value;
+}
+
+function normalizeCustomFieldDefinition(value: unknown): PolarionCustomFieldDefinition | undefined {
+  if (!isRecord(value)) return undefined;
+  const id = stringValue(value.id);
+  if (!id) return undefined;
+  return {
+    id,
+    name: stringValue(value.name),
+    description: stringValue(value.description),
+    type: stringValue(value.type),
+    multi: booleanValue(value.multi) ?? false,
+    required: booleanValue(value.required) ?? false,
+    depends_on: stringValue(value.dependsOn),
+    default_value: normalizeCustomFieldValue(value.defaultValue)
+  };
+}
+
+function customFieldValueXml(field: PolarionCustomFieldInput): string {
+  if (field.value_type === "text") {
+    if (typeof field.value !== "string") throw new Error(`Custom field '${field.key}' text value must be a string.`);
+    return `<trk:value xsi:type="typ:Text"><typ:type>text/html</typ:type><typ:content>${escapeXml(field.value)}</typ:content><typ:contentLossy>false</typ:contentLossy></trk:value>`;
+  }
+  if (field.value_type === "enum") {
+    if (typeof field.value !== "string") throw new Error(`Custom field '${field.key}' enum value must be a string option ID.`);
+    return `<trk:value xsi:type="trk:EnumOptionId"><trk:id>${escapeXml(field.value)}</trk:id></trk:value>`;
+  }
+  const expected = field.value_type === "boolean" ? "boolean" : field.value_type === "integer" ? "number" : "string";
+  if (typeof field.value !== expected) throw new Error(`Custom field '${field.key}' ${field.value_type} value has an invalid JavaScript type.`);
+  const xsiType = field.value_type === "integer" ? "xsd:int" : field.value_type === "date" ? "xsd:date" : `xsd:${field.value_type}`;
+  return `<trk:value xsi:type="${xsiType}">${escapeXml(String(field.value))}</trk:value>`;
+}
+
+function expectedCustomFieldValue(field: PolarionCustomFieldInput): unknown {
+  if (field.value_type === "text") return { type: "text/html", content: field.value };
+  return field.value;
+}
+
+function customFieldTypeIsCompatible(definition: PolarionCustomFieldDefinition, valueType: PolarionCustomFieldInput["value_type"]): boolean {
+  const actual = (definition.type ?? "").toLowerCase();
+  if (!actual) return false;
+  const expectedTokens: Record<PolarionCustomFieldInput["value_type"], string[]> = {
+    text: ["text"],
+    string: ["string"],
+    boolean: ["boolean"],
+    integer: ["int", "integer"],
+    enum: ["enumoption", "enum"],
+    date: ["date"]
+  };
+  return expectedTokens[valueType].some((token) => actual.includes(token));
 }
 
 function normalizeUser(value: unknown): PolarionUserSummary | undefined {
@@ -481,7 +546,7 @@ export class PolarionSoapClient {
         ? `<pol:sessionID xmlns:pol="${SESSION_NAMESPACE}">${escapeXml(this.sessionId)}</pol:sessionID>`
         : "";
     const envelope = `<?xml version="1.0" encoding="UTF-8"?>\n` +
-      `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:svc="${namespace}" xmlns:trk="${TRACKER_TYPES_NAMESPACE}" xmlns:typ="${COMMON_TYPES_NAMESPACE}" xmlns:prj="${PROJECT_TYPES_NAMESPACE}">` +
+      `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:svc="${namespace}" xmlns:trk="${TRACKER_TYPES_NAMESPACE}" xmlns:typ="${COMMON_TYPES_NAMESPACE}" xmlns:prj="${PROJECT_TYPES_NAMESPACE}">` +
       `<soapenv:Header>${sessionHeader}</soapenv:Header>` +
       `<soapenv:Body><svc:${operation}>${body}</svc:${operation}></soapenv:Body>` +
       `</soapenv:Envelope>`;
@@ -1145,6 +1210,58 @@ export class PolarionSoapClient {
     return asArray(unwrapSoapReturn(xml, "queryModulesReturn")).map(normalizeDocument);
   }
 
+  public async queryDocumentsInBaseline(
+    projectId: string,
+    query: string,
+    sort: string,
+    baselineRevision: string,
+    fields: string[],
+    resultsLimit: number
+  ): Promise<PolarionDocument[]> {
+    await this.authenticate();
+    const scopedQuery = query.trim() ? `project.id:${projectId} AND (${query.trim()})` : `project.id:${projectId}`;
+    const fieldXml = fields.map((field) => `<svc:fields>${escapeXml(field)}</svc:fields>`).join("");
+    const xml = await this.request(
+      "TrackerWebService", TRACKER_SERVICE_NAMESPACE, "queryModulesInBaseline",
+      `<svc:query>${escapeXml(scopedQuery)}</svc:query>` +
+        `<svc:sort>${escapeXml(sort)}</svc:sort>` +
+        `<svc:baselineRevision>${escapeXml(baselineRevision)}</svc:baselineRevision>` +
+        `${fieldXml}<svc:resultsLimit>${resultsLimit}</svc:resultsLimit>`
+    );
+    return asArray(unwrapSoapReturn(xml, "queryModulesInBaselineReturn")).map(normalizeDocument);
+  }
+
+  public async getDocumentWorkItemsInBaseline(
+    projectId: string,
+    location: string,
+    baselineRevision: string,
+    documentFields: string[],
+    workItemFields: string[],
+    maxProjectWorkItems: number
+  ): Promise<{ document: PolarionDocument; items: PolarionWorkItem[]; baseline_revision: string; scanned_project_work_items: number }> {
+    const documents = await this.queryDocumentsInBaseline(projectId, "", "updated", baselineRevision, documentFields, 500);
+    const document = documents.find((candidate) => (candidate.module_location ?? candidate.location) === location);
+    if (!document) throw new Error(`Document '${location}' was not found in baseline revision '${baselineRevision}'.`);
+    if (!document.uri) throw new Error(`Document '${location}' in baseline '${baselineRevision}' did not return a module URI.`);
+    // Polarion's field selector key is "module"; the returned WorkItem property is moduleURI.
+    const fields = [...new Set([...workItemFields, "module"])];
+    const fieldXml = fields.map((field) => `<svc:fields>${escapeXml(field)}</svc:fields>`).join("");
+    const xml = await this.request(
+      "TrackerWebService", TRACKER_SERVICE_NAMESPACE, "queryWorkItemsInBaselineLimited",
+      `<svc:query>${escapeXml(`project.id:${projectId}`)}</svc:query>` +
+        `<svc:sort>id</svc:sort><svc:baselineRevision>${escapeXml(baselineRevision)}</svc:baselineRevision>` +
+        `${fieldXml}<svc:resultsLimit>${maxProjectWorkItems + 1}</svc:resultsLimit>`
+    );
+    const projectItems = asArray(unwrapSoapReturn(xml, "queryWorkItemsInBaselineLimitedReturn")).map(normalizeWorkItem);
+    if (projectItems.length > maxProjectWorkItems) {
+      throw new Error(`Baseline project work-item scan exceeds the ${maxProjectWorkItems}-item safety limit.`);
+    }
+    const items = projectItems
+      .filter((item) => item.module_uri === document.uri)
+      .sort((left, right) => (left.outline_number ?? "").localeCompare(right.outline_number ?? "", "en", { numeric: true }));
+    return { document, items, baseline_revision: baselineRevision, scanned_project_work_items: projectItems.length };
+  }
+
   public async exportDocumentToPdf(
     documentUri: string,
     properties: {
@@ -1262,6 +1379,73 @@ export class PolarionSoapClient {
       `<svc:uri>${escapeXml(uri)}</svc:uri>`
     );
     return normalizeWorkItem(unwrapSoapReturn(xml, "getWorkItemByUriReturn"));
+  }
+
+  public async listCustomFieldDefinitions(projectId: string, typeId: string): Promise<PolarionCustomFieldDefinition[]> {
+    await this.authenticate();
+    const xml = await this.request(
+      "TrackerWebService", TRACKER_SERVICE_NAMESPACE, "getDefinedCustomFieldTypes",
+      `<svc:projectID>${escapeXml(projectId)}</svc:projectID><svc:typeID>${escapeXml(typeId)}</svc:typeID>`
+    );
+    return asArray(unwrapSoapReturn(xml, "getDefinedCustomFieldTypesReturn"))
+      .map(normalizeCustomFieldDefinition)
+      .filter((field): field is PolarionCustomFieldDefinition => field !== undefined)
+      .sort((left, right) => left.id.localeCompare(right.id, "en"));
+  }
+
+  public async getCustomField(workItemUri: string, key: string): Promise<PolarionCustomField> {
+    await this.authenticate();
+    const xml = await this.request(
+      "TrackerWebService", TRACKER_SERVICE_NAMESPACE, "getCustomField",
+      `<svc:workitemURI>${escapeXml(workItemUri)}</svc:workitemURI><svc:key>${escapeXml(key)}</svc:key>`
+    );
+    const value = unwrapSoapReturn(xml, "getCustomFieldReturn");
+    if (!isRecord(value)) return { key, value: undefined };
+    return { key: stringValue(value.key) ?? key, value: normalizeCustomFieldValue(value.value) };
+  }
+
+  public async setWorkItemCustomFields(input: {
+    projectId: string;
+    workItemId: string;
+    fields: PolarionCustomFieldInput[];
+    expectedUpdated?: string | undefined;
+  }): Promise<CustomFieldMutationResult> {
+    const item = await this.getWorkItem(input.projectId, input.workItemId);
+    if (!item.uri) throw new Error(`Work item '${input.workItemId}' did not return a URI.`);
+    if (input.expectedUpdated !== undefined && item.updated !== input.expectedUpdated) {
+      throw new Error(`Work item '${input.workItemId}' changed since it was read (expected updated=${input.expectedUpdated}, actual=${item.updated ?? "unknown"}).`);
+    }
+    if (new Set(input.fields.map((field) => field.key)).size !== input.fields.length) throw new Error("Custom field keys must be unique.");
+    const definitions = await this.listCustomFieldDefinitions(input.projectId, item.type ?? "");
+    const configured = new Map(definitions.map((definition) => [definition.id, definition]));
+    for (const field of input.fields) {
+      const definition = configured.get(field.key);
+      if (!definition) throw new Error(`Custom field '${field.key}' is not defined for work-item type '${item.type ?? "unknown"}'.`);
+      if (!customFieldTypeIsCompatible(definition, field.value_type)) {
+        throw new Error(`Custom field '${field.key}' has Polarion type '${definition.type ?? "unknown"}', which is incompatible with requested value_type '${field.value_type}'.`);
+      }
+      customFieldValueXml(field);
+    }
+    for (const field of input.fields) {
+      await this.request(
+        "TrackerWebService", TRACKER_SERVICE_NAMESPACE, "setCustomField",
+        `<svc:customField><trk:key>${escapeXml(field.key)}</trk:key><trk:parentItemURI>${escapeXml(item.uri)}</trk:parentItemURI>${customFieldValueXml(field)}</svc:customField>`
+      );
+    }
+    const fields = [];
+    for (const field of input.fields) {
+      const readback = await this.getCustomField(item.uri, field.key);
+      const verified = JSON.stringify(readback.value) === JSON.stringify(expectedCustomFieldValue(field));
+      fields.push({ key: field.key, verified, actual: readback.value });
+    }
+    return {
+      operation: "set_custom_fields",
+      project_id: input.projectId,
+      work_item_id: input.workItemId,
+      executed: true,
+      verified: fields.every((field) => field.verified),
+      fields
+    };
   }
 
   private workItemContentXml(input: {

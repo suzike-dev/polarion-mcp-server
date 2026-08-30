@@ -21,15 +21,19 @@ import {
   workflowActionsMarkdown
 } from "./format.js";
 import { PolarionSoapClient } from "./soap.js";
-import type { PaginatedWorkItems, PolarionExportArtifact, ResponseFormat } from "./types.js";
+import type { PaginatedWorkItems, PolarionCustomFieldInput, PolarionExportArtifact, PolarionWorkItem, ResponseFormat } from "./types.js";
 import { classifyExportError, createBatchManifest, createBatchPlan, makeDocumentSnapshot, renderSnapshotHtml, stableJson } from "./export.js";
 import type { BatchManifest, SnapshotFormat } from "./export.js";
 import { buildEvidenceReport, renderEvidenceMarkdown } from "./evidence.js";
 import { renderDocumentMarkdown, validateMarkdown } from "./markdown.js";
 import type { MarkdownAsset, MarkdownProfile } from "./markdown.js";
+import { renderDocumentDocx, validateDocx } from "./docx.js";
+import type { DocxAsset } from "./docx.js";
 import { createSrsCandidate, DEFAULT_SRS_KEYWORDS, DEFAULT_STAGE_ORDER, detectStage, extractVersion, selectLatestSrs } from "./selection.js";
 import type { SrsCandidate } from "./selection.js";
 import { isSafeManagedTracePrefix, isSafeTraceUrl, normalizeTraceEntries, reconcileTraceEntries, traceBatchDigest, traceSyncDigest, urlMatchesManagedTracePrefix } from "./trace.js";
+import { createTestCaseBatchPlan, renderTestStepsHtml } from "./testcase.js";
+import type { TestCaseDraft } from "./testcase.js";
 
 const config = loadConfig();
 const client = new PolarionSoapClient(config);
@@ -102,6 +106,27 @@ const linkRoleSchema = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/)
   .describe("目标 Polarion 项目中已配置的链接角色 ID，例如 verifies。");
+
+const customFieldInputSchema = z.object({
+  key: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/),
+  value_type: z.enum(["string", "text", "boolean", "integer", "enum", "date"]),
+  value: z.union([z.string().max(100_000), z.boolean(), z.number().int()])
+}).strict();
+
+const testStepSchema = z.object({
+  step: z.number().int().positive(),
+  action: z.string().min(1).max(10_000),
+  test_data: z.string().max(10_000).optional(),
+  expected_result: z.string().min(1).max(10_000)
+}).strict();
+
+function customFieldDefinitionAccepts(actualType: string | undefined, requestedType: PolarionCustomFieldInput["value_type"]): boolean {
+  const actual = (actualType ?? "").toLowerCase();
+  const tokens: Record<PolarionCustomFieldInput["value_type"], string[]> = {
+    text: ["text"], string: ["string"], boolean: ["boolean"], integer: ["int", "integer"], enum: ["enumoption", "enum"], date: ["date"]
+  };
+  return Boolean(actual) && tokens[requestedType].some((token) => actual.includes(token));
+}
 
 const defaultFields = [
   "id",
@@ -628,8 +653,21 @@ export function createServer(): McpServer {
     maxAttachments: number;
     maxAttachmentBytes: number;
     markdownProfile?: MarkdownProfile | undefined;
+    baselineRevision?: string | undefined;
+    maxBaselineProjectWorkItems?: number | undefined;
   }) => {
-    const result = await client.getDocumentWorkItems(input.projectId, input.documentLocation, documentSnapshotFields);
+    if (input.baselineRevision && input.includeAttachments) {
+      throw new Error("Baseline 导出不能下载附件内容：目标 SOAP 只提供 HEAD 附件读取，无法证明附件字节属于指定 revision。请关闭 include_attachments。");
+    }
+    if (input.baselineRevision && input.formats.includes("pdf")) {
+      throw new Error("Baseline 导出不支持原生 PDF：exportDocumentToPDF 不接受 revision，不能把 HEAD PDF 冒充为基线产物。请使用 DOCX、JSON、HTML 或 Markdown。");
+    }
+    const result = input.baselineRevision
+      ? await client.getDocumentWorkItemsInBaseline(
+          input.projectId, input.documentLocation, input.baselineRevision,
+          defaultDocumentFields, documentSnapshotFields, input.maxBaselineProjectWorkItems ?? 5000
+        )
+      : await client.getDocumentWorkItems(input.projectId, input.documentLocation, documentSnapshotFields);
     if (result.items.length > input.maxWorkItems) {
       throw new Error(`文档工作项数量 ${result.items.length} 超过上限 ${input.maxWorkItems}。`);
     }
@@ -637,7 +675,8 @@ export function createServer(): McpServer {
       projectId: input.projectId,
       documentLocation: input.documentLocation,
       document: result.document,
-      workItems: result.items
+      workItems: result.items,
+      baselineRevision: input.baselineRevision
     });
     const stem = defaultExportName(result.document.title ?? result.document.id ?? "polarion-document", "").replace(/\.$/, "");
     const artifacts = [];
@@ -666,6 +705,7 @@ export function createServer(): McpServer {
     }
 
     const attachmentArtifacts: Array<PolarionExportArtifact & MarkdownAsset> = [];
+    const docxAssets: DocxAsset[] = [];
     const skippedAttachments: Array<{ work_item_id?: string | undefined; attachment_id?: string | undefined; reason: string }> = [];
     let attachmentBytes = 0;
     if (input.includeAttachments) {
@@ -697,13 +737,15 @@ export function createServer(): McpServer {
             data: content,
             sourceUri: attachment.uri ?? item.uri
           });
-          attachmentArtifacts.push(Object.assign(artifact, {
+          const mapped = Object.assign(artifact, {
             work_item_id: item.id,
             attachment_id: attachment.id,
             original_file_name: attachment.file_name ?? attachment.title ?? attachment.id,
             mime_type: inferMimeType(attachment.file_name ?? attachment.title ?? attachment.id),
             relative_path: relativePath
-          }));
+          });
+          attachmentArtifacts.push(mapped);
+          docxAssets.push({ ...mapped, data: content });
         }
       }
     }
@@ -724,6 +766,19 @@ export function createServer(): McpServer {
         outputDirectory: input.outputDirectory,
         fileName: defaultExportName(stem, "html"),
         data: Buffer.from(renderSnapshotHtml(snapshot, attachmentArtifacts), "utf8"),
+        sourceUri: result.document.uri
+      }));
+    }
+    let docxValidation;
+    if (input.formats.includes("docx")) {
+      const docx = await renderDocumentDocx(snapshot, docxAssets);
+      docxValidation = validateDocx(docx);
+      if (!docxValidation.valid) throw new Error(`生成的 DOCX 未通过 Open XML 校验：${docxValidation.errors.join("、")}`);
+      artifacts.push(await writeExportArtifact({
+        exportRoot: config.exportRoot!,
+        outputDirectory: input.outputDirectory,
+        fileName: defaultExportName(stem, "docx"),
+        data: docx,
         sourceUri: result.document.uri
       }));
     }
@@ -756,7 +811,11 @@ export function createServer(): McpServer {
       asset_manifest_artifact: assetManifestArtifact,
       attachment_bytes: attachmentBytes,
       skipped_attachments: skippedAttachments,
-      markdown_quality: markdownQuality
+      markdown_quality: markdownQuality,
+      docx_validation: docxValidation,
+      source_revision: input.baselineRevision ? "baseline" : "head",
+      baseline_revision: input.baselineRevision,
+      ...(input.baselineRevision && "scanned_project_work_items" in result ? { scanned_project_work_items: result.scanned_project_work_items } : {})
     };
   };
 
@@ -884,16 +943,18 @@ export function createServer(): McpServer {
     {
       title: "统一导出 Polarion 文档",
       description:
-        "当用户要把一个已知 LiveDoc 一次性导出为 PDF、JSON、保真离线 HTML、Markdown、附件资源及质量证据报告时使用；只读取 Polarion，所有文件进入隔离导出根目录。",
+        "当用户要把一个已知 LiveDoc 一次性导出为 PDF、DOCX、JSON、保真离线 HTML、Markdown、附件资源及质量证据报告时使用；只读取 Polarion，所有文件进入隔离导出根目录。",
       inputSchema: z.object({
         location: z.string().min(1).max(500).optional(),
         project_id: projectIdSchema,
         polarion_url: polarionUrlSchema,
         output_directory: z.string().min(1).max(500).optional().describe("POLARION_EXPORT_ROOT 下的相对目录。"),
-        formats: z.array(z.enum(["json", "html", "markdown", "pdf"])).min(1).max(4).default(["json", "html", "markdown", "pdf"]),
+        formats: z.array(z.enum(["json", "html", "markdown", "pdf", "docx"])).min(1).max(5).default(["json", "html", "markdown", "pdf", "docx"]),
         output_profile: z.enum(["generic", "obsidian_swrs_wiki"]).default("obsidian_swrs_wiki"),
         include_attachments: z.boolean().default(true),
         generate_evidence_report: z.boolean().default(true),
+        baseline_revision: z.string().regex(/^[A-Za-z0-9_.:-]{1,100}$/).optional().describe("可选 Polarion baseline revision；提供后只允许 DOCX/JSON/HTML/Markdown，且不下载 HEAD 附件。"),
+        max_baseline_project_work_items: z.number().int().min(1).max(20000).default(5000),
         max_work_items: z.number().int().min(1).max(5000).default(2000),
         max_attachments: z.number().int().min(0).max(2000).default(500),
         max_attachment_bytes: z.number().int().min(0).max(1_000_000_000).default(250_000_000),
@@ -901,7 +962,7 @@ export function createServer(): McpServer {
       }).strict(),
       annotations: localArtifactAnnotations
     },
-    async ({ location, project_id, polarion_url, output_directory, formats, output_profile, include_attachments, generate_evidence_report, max_work_items, max_attachments, max_attachment_bytes, response_format }) => {
+    async ({ location, project_id, polarion_url, output_directory, formats, output_profile, include_attachments, generate_evidence_report, baseline_revision, max_baseline_project_work_items, max_work_items, max_attachments, max_attachment_bytes, response_format }) => {
       try {
         const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
         const documentLocation = resolveDocumentLocation(config, context, location);
@@ -909,7 +970,9 @@ export function createServer(): McpServer {
           projectId: context.projectId, documentLocation, outputDirectory: output_directory,
           formats: formats as SnapshotFormat[], includeAttachments: include_attachments,
           maxWorkItems: max_work_items, maxAttachments: max_attachments, maxAttachmentBytes: max_attachment_bytes,
-          markdownProfile: output_profile
+          markdownProfile: output_profile,
+          baselineRevision: baseline_revision,
+          maxBaselineProjectWorkItems: max_baseline_project_work_items
         });
         let evidence;
         if (generate_evidence_report) {
@@ -927,6 +990,108 @@ export function createServer(): McpServer {
         return { content: [{ type: "text", text: textResult(result, markdown, response_format as ResponseFormat) }], structuredContent: result };
       } catch (error: unknown) {
         return errorResult("统一文档导出", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_export_document_docx",
+    {
+      title: "导出 Polarion 文档 DOCX",
+      description:
+        "当用户要把一个已知 LiveDoc 生成为可在 Word/LibreOffice 打开的 DOCX，并保留章节、需求元数据、表格、图片和附件证据时使用；由结构化快照生成并执行 Open XML 校验，只读取 Polarion。",
+      inputSchema: z.object({
+        location: z.string().min(1).max(500).optional(),
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        output_directory: z.string().min(1).max(500).optional(),
+        include_attachments: z.boolean().default(true),
+        max_work_items: z.number().int().min(1).max(5000).default(2000),
+        max_attachments: z.number().int().min(0).max(2000).default(500),
+        max_attachment_bytes: z.number().int().min(0).max(1_000_000_000).default(250_000_000),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: localArtifactAnnotations
+    },
+    async ({ location, project_id, polarion_url, output_directory, include_attachments, max_work_items, max_attachments, max_attachment_bytes, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const documentLocation = resolveDocumentLocation(config, context, location);
+        const data = await exportDocumentSnapshot({
+          projectId: context.projectId, documentLocation, outputDirectory: output_directory,
+          formats: ["docx"], includeAttachments: include_attachments,
+          maxWorkItems: max_work_items, maxAttachments: max_attachments, maxAttachmentBytes: max_attachment_bytes
+        });
+        const markdown = `DOCX 导出完成：${data.artifacts.map((artifact) => artifact.path).join("、")}\n\n- Open XML 校验：${data.docx_validation?.valid}\n- 嵌入图片：${data.docx_validation?.embedded_image_count}\n- 工作项：${data.counts.work_items}`;
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("DOCX 文档导出", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_export_document_baseline",
+    {
+      title: "按 Polarion 基线导出文档",
+      description:
+        "当用户明确给出 baseline revision，并要导出该 revision 中的 LiveDoc 与工作项而不是 HEAD 时使用；通过 queryModulesInBaseline 和 queryWorkItemsInBaselineLimited 读取，产物显式标记 revision，拒绝无法证明版本的 PDF 与附件字节。",
+      inputSchema: z.object({
+        location: z.string().min(1).max(500).optional(),
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        baseline_revision: z.string().regex(/^[A-Za-z0-9_.:-]{1,100}$/),
+        output_directory: z.string().min(1).max(500).optional(),
+        formats: z.array(z.enum(["json", "html", "markdown", "docx"])).min(1).max(4).default(["json", "html", "markdown", "docx"]),
+        output_profile: z.enum(["generic", "obsidian_swrs_wiki"]).default("obsidian_swrs_wiki"),
+        max_work_items: z.number().int().min(1).max(5000).default(2000),
+        max_project_work_items: z.number().int().min(1).max(20000).default(5000),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: localArtifactAnnotations
+    },
+    async ({ location, project_id, polarion_url, baseline_revision, output_directory, formats, output_profile, max_work_items, max_project_work_items, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const documentLocation = resolveDocumentLocation(config, context, location);
+        const data = await exportDocumentSnapshot({
+          projectId: context.projectId, documentLocation, outputDirectory: output_directory,
+          formats: formats as SnapshotFormat[], includeAttachments: false,
+          maxWorkItems: max_work_items, maxAttachments: 0, maxAttachmentBytes: 0,
+          markdownProfile: output_profile, baselineRevision: baseline_revision,
+          maxBaselineProjectWorkItems: max_project_work_items
+        });
+        const markdown = `Baseline 文档导出完成。\n\n- Revision：${baseline_revision}\n- 工作项：${data.counts.work_items}\n- 项目扫描项：${data.scanned_project_work_items}\n- 产物：${data.artifacts.map((artifact) => artifact.path).join("、")}`;
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("Baseline 文档导出", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_query_documents_baseline",
+    {
+      title: "查询 Polarion 基线中的文档",
+      description: "当用户要确认某个历史 baseline revision 当时包含哪些 LiveDoc，或为历史版本导出选择准确文档位置时使用；调用 Polarion 原生基线查询，只读且不回退到 HEAD。",
+      inputSchema: z.object({
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        baseline_revision: z.string().regex(/^[A-Za-z0-9_.:-]{1,100}$/),
+        query: z.string().max(2000).default(""),
+        limit: z.number().int().min(1).max(500).default(100),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ project_id, polarion_url, baseline_revision, query, limit, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const documents = await client.queryDocumentsInBaseline(context.projectId, query, "updated", baseline_revision, defaultDocumentFields, limit);
+        const data = { project_id: context.projectId, baseline_revision, count: documents.length, documents };
+        return { content: [{ type: "text", text: textResult(data, `基线 ${baseline_revision} 中找到 ${documents.length} 个文档。`, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("Baseline 文档查询", error);
       }
     }
   );
@@ -1089,7 +1254,7 @@ export function createServer(): McpServer {
           project_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/),
           document_location: z.string().min(1).max(500)
         }).strict()).min(1).max(50),
-        formats: z.array(z.enum(["json", "html", "markdown", "pdf"])).min(1).max(4).default(["json", "html", "markdown"]),
+        formats: z.array(z.enum(["json", "html", "markdown", "pdf", "docx"])).min(1).max(5).default(["json", "html", "markdown"]),
         markdown_profile: z.enum(["generic", "obsidian_swrs_wiki"]).default("obsidian_swrs_wiki"),
         include_attachments: z.boolean().default(false),
         max_documents: z.number().int().min(1).max(50).default(20),
@@ -1703,6 +1868,123 @@ export function createServer(): McpServer {
       } catch (error: unknown) {
         return errorResult("文档工作项列表读取", error);
       }
+    }
+  );
+
+  server.registerTool(
+    "polarion_list_custom_field_definitions",
+    {
+      title: "列出工作项类型的自定义字段",
+      description: "当用户准备写入测试步骤或其他自定义字段，需要先确认目标项目和工作项类型实际配置的字段 ID、名称、数据类型、必填和多值属性时使用；只读，不修改工作项。",
+      inputSchema: z.object({ project_id: projectIdSchema, polarion_url: polarionUrlSchema, work_item_type: z.string().min(1).max(100), response_format: responseFormatSchema }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ project_id, polarion_url, work_item_type, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const fields = await client.listCustomFieldDefinitions(context.projectId, work_item_type);
+        const data = { project_id: context.projectId, work_item_type, count: fields.length, fields };
+        return { content: [{ type: "text", text: textResult(data, `工作项类型 ${work_item_type} 配置了 ${fields.length} 个自定义字段。`, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) { return errorResult("自定义字段定义读取", error); }
+    }
+  );
+
+  server.registerTool(
+    "polarion_set_work_item_custom_fields",
+    {
+      title: "设置工作项自定义字段",
+      description: "当用户明确要求修改已有工作项的一个或多个自定义字段时使用；先核对字段定义和类型，再逐字段写入并独立回读。执行前必须精确确认 CUSTOM_FIELDS:<projectId>:<workItemId>。",
+      inputSchema: z.object({
+        project_id: projectIdSchema, polarion_url: polarionUrlSchema, work_item_id: workItemIdSchema,
+        fields: z.array(customFieldInputSchema).min(1).max(50), expected_updated: z.string().min(1).max(100).optional(),
+        confirmation: z.string().min(1).max(300), response_format: responseFormatSchema
+      }).strict(),
+      annotations: updateAnnotations
+    },
+    async ({ project_id, polarion_url, work_item_id, fields, expected_updated, confirmation, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url, requireExplicit: true });
+        requireWriteConfirmation(confirmation, `CUSTOM_FIELDS:${context.projectId}:${work_item_id}`);
+        requireWriteAccess(config, context.projectId);
+        const result = await client.setWorkItemCustomFields({ projectId: context.projectId, workItemId: work_item_id, fields: fields as PolarionCustomFieldInput[], expectedUpdated: expected_updated });
+        return { content: [{ type: "text", text: textResult(result, `自定义字段写入${result.verified ? "并回读验证完成" : "完成，但回读验证未全部通过"}。`, response_format as ResponseFormat) }], structuredContent: result };
+      } catch (error: unknown) { return errorResult("自定义字段写入", error); }
+    }
+  );
+
+  server.registerTool(
+    "polarion_create_testcases_batch",
+    {
+      title: "批量创建结构化测试用例并关联需求",
+      description: "当用户要根据需求批量创建 Polarion 测试用例、写入结构化步骤和自定义字段，并自动建立需求追踪关系时使用；默认只做全量预检并返回摘要，execute=true 时必须提交相同摘要和精确确认串。",
+      inputSchema: z.object({
+        project_id: projectIdSchema, polarion_url: polarionUrlSchema,
+        testcase_type: z.string().min(1).max(100).default("testcase"), document_location: z.string().min(1).max(500).optional(),
+        test_steps_field: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/).optional(), link_role: linkRoleSchema,
+        cases: z.array(z.object({
+          client_key: z.string().min(1).max(100), title: z.string().min(1).max(500), description: z.string().max(50_000).optional(),
+          requirement_ids: z.array(workItemIdSchema).min(1).max(50), steps: z.array(testStepSchema).max(200).default([]),
+          custom_fields: z.array(customFieldInputSchema).max(50).default([])
+        }).strict()).min(1).max(50),
+        execute: z.boolean().default(false), expected_digest: z.string().regex(/^[a-f0-9]{64}$/).optional(), confirmation: z.string().max(500).optional(),
+        continue_on_error: z.boolean().default(false), response_format: responseFormatSchema
+      }).strict(),
+      annotations: createAnnotations
+    },
+    async ({ project_id, polarion_url, testcase_type, document_location, test_steps_field, link_role, cases, execute, expected_digest, confirmation, continue_on_error, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url, requireExplicit: true });
+        const plan = createTestCaseBatchPlan({ project_id: context.projectId, testcase_type, document_location, test_steps_field, link_role, cases: cases as TestCaseDraft[] });
+        const confirmationRequired = `BATCH_CREATE_TESTCASES:${context.projectId}:${plan.cases.length}:${plan.digest}`;
+        if (execute) {
+          if (expected_digest !== plan.digest) throw new Error(`expected_digest 与当前计划不一致；当前摘要为 ${plan.digest}。`);
+          requireWriteConfirmation(confirmation ?? "", confirmationRequired);
+          requireWriteAccess(config, context.projectId, document_location);
+        }
+        const definitions = await client.listCustomFieldDefinitions(context.projectId, testcase_type);
+        const definitionMap = new Map(definitions.map((field) => [field.id, field]));
+        const requestedFields = new Map<string, PolarionCustomFieldInput["value_type"]>();
+        for (const item of plan.cases) {
+          for (const field of item.custom_fields) requestedFields.set(field.key, field.value_type);
+          if (item.steps.length && test_steps_field) requestedFields.set(test_steps_field, "text");
+        }
+        const fieldErrors = [...requestedFields].flatMap(([key, type]) => {
+          const definition = definitionMap.get(key);
+          if (!definition) return [`字段 ${key} 未在 ${testcase_type} 类型中定义`];
+          return customFieldDefinitionAccepts(definition.type, type) ? [] : [`字段 ${key} 的类型 ${definition.type ?? "unknown"} 与 ${type} 不兼容`];
+        });
+        const roles = await client.listLinkRoles(context.projectId);
+        if (!roles.some((role) => role.id === link_role)) fieldErrors.push(`追踪角色 ${link_role} 未在项目中配置`);
+        const requirementIds = [...new Set(plan.cases.flatMap((item) => item.requirement_ids))].sort((a, b) => a.localeCompare(b, "en"));
+        const requirements: PolarionWorkItem[] = [];
+        for (const id of requirementIds) requirements.push(await client.getWorkItem(context.projectId, id));
+        const missing = requirementIds.filter((id, index) => requirements[index]?.id !== id);
+        if (missing.length) fieldErrors.push(`以下需求无法读取：${missing.join("、")}`);
+        const preflight = { ...plan, confirmation_required: confirmationRequired, ready: fieldErrors.length === 0, errors: fieldErrors, custom_field_definitions: definitions, requirements: requirements.map((item) => ({ id: item.id, title: item.title, updated: item.updated })) };
+        if (!execute) return { content: [{ type: "text", text: textResult(preflight, `测试用例批量预检完成：${plan.cases.length} 条，${fieldErrors.length ? `发现 ${fieldErrors.length} 个阻塞项` : "可以执行"}。`, response_format as ResponseFormat) }], structuredContent: preflight };
+        if (fieldErrors.length) throw new Error(`Preflight failed: ${fieldErrors.join("; ")}`);
+        const journal: Array<Record<string, unknown>> = [];
+        for (const draft of plan.cases) {
+          try {
+            const created = await client.createWorkItem({ projectId: context.projectId, title: draft.title, description: draft.description, type: testcase_type, documentLocation: document_location });
+            if (!created.verified || !created.work_item_id) throw new Error(`创建回读验证失败：${(created.verification_errors ?? []).join("、")}`);
+            const fields = [...draft.custom_fields];
+            if (draft.steps.length && test_steps_field) fields.push({ key: test_steps_field, value_type: "text", value: renderTestStepsHtml(draft.steps) });
+            const customFields = fields.length ? await client.setWorkItemCustomFields({ projectId: context.projectId, workItemId: created.work_item_id, fields }) : undefined;
+            if (customFields && !customFields.verified) throw new Error("自定义字段回读验证失败");
+            const links = [];
+            for (const requirementId of draft.requirement_ids) links.push(await client.addWorkItemLink({ projectId: context.projectId, sourceWorkItemId: created.work_item_id, targetWorkItemId: requirementId, role: link_role }));
+            if (links.some((link) => !link.verified)) throw new Error("需求追踪关系回读验证失败");
+            journal.push({ client_key: draft.client_key, work_item_id: created.work_item_id, status: "verified", custom_fields: customFields, links });
+          } catch (error: unknown) {
+            journal.push({ client_key: draft.client_key, status: "partial_or_failed", error: error instanceof Error ? error.message : String(error) });
+            if (!continue_on_error) break;
+          }
+        }
+        const verified = journal.length === plan.cases.length && journal.every((entry) => entry.status === "verified");
+        const result = { project_id: context.projectId, digest: plan.digest, executed: true, verified, journal };
+        return { content: [{ type: "text", text: textResult(result, `批量测试用例执行${verified ? "并验证完成" : "未完全成功，已返回逐项日志"}。`, response_format as ResponseFormat) }], structuredContent: result };
+      } catch (error: unknown) { return errorResult("批量测试用例创建", error); }
     }
   );
 

@@ -3,7 +3,7 @@ import type { PolarionDocument, PolarionWorkItem } from "./types.js";
 import { sanitizePolarionHtml } from "./markdown.js";
 import type { MarkdownAsset } from "./markdown.js";
 
-export type SnapshotFormat = "json" | "html" | "markdown" | "pdf";
+export type SnapshotFormat = "json" | "html" | "markdown" | "pdf" | "docx";
 
 export interface DocumentSnapshot {
   schema_version: "1.0";
@@ -11,6 +11,8 @@ export interface DocumentSnapshot {
     project_id: string;
     document_location: string;
     document_uri?: string | undefined;
+    source_revision: "head" | "baseline";
+    baseline_revision?: string | undefined;
   };
   document: PolarionDocument;
   counts: {
@@ -102,13 +104,16 @@ export function makeDocumentSnapshot(input: {
   documentLocation: string;
   document: PolarionDocument;
   workItems: PolarionWorkItem[];
+  baselineRevision?: string | undefined;
 }): DocumentSnapshot {
   return {
     schema_version: "1.0",
     source: {
       project_id: input.projectId,
       document_location: input.documentLocation,
-      ...(input.document.uri ? { document_uri: input.document.uri } : {})
+      ...(input.document.uri ? { document_uri: input.document.uri } : {}),
+      source_revision: input.baselineRevision ? "baseline" : "head",
+      ...(input.baselineRevision ? { baseline_revision: input.baselineRevision } : {})
     },
     document: input.document,
     counts: {

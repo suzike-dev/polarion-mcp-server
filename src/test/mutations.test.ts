@@ -79,6 +79,37 @@ test("createWorkItem reports field-level readback mismatches", async () => {
   assert.deepEqual(result.verification_errors, ["title readback mismatch", "type readback mismatch"]);
 });
 
+test("custom fields are definition-checked, typed, escaped and read back", async () => {
+  const requests: string[] = [];
+  const client = fakeClient([
+    response("<logInResponse/>", true),
+    response('<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:wi"><id>TC-1</id><updated>2026-08-30T01:00:00Z</updated><type><id>testcase</id></type></getWorkItemByIdReturn></getWorkItemByIdResponse>'),
+    response('<getDefinedCustomFieldTypesResponse><getDefinedCustomFieldTypesReturn><id>steps</id><name>Steps</name><type>com.polarion.core.util.types.Text</type><multi>false</multi><required>false</required></getDefinedCustomFieldTypesReturn></getDefinedCustomFieldTypesResponse>'),
+    response("<setCustomFieldResponse/>"),
+    response('<getCustomFieldResponse><getCustomFieldReturn><key>steps</key><value><type>text/html</type><content>&lt;p&gt;A &amp;amp; B&lt;/p&gt;</content></value></getCustomFieldReturn></getCustomFieldResponse>')
+  ], requests);
+  const result = await client.setWorkItemCustomFields({
+    projectId: "PROJECT", workItemId: "TC-1", expectedUpdated: "2026-08-30T01:00:00Z",
+    fields: [{ key: "steps", value_type: "text", value: "<p>A &amp; B</p>" }]
+  });
+  assert.equal(result.verified, true);
+  assert.match(requests[3] ?? "", /<svc:setCustomField>/);
+  assert.match(requests[3] ?? "", /xsi:type="typ:Text"/);
+  assert.match(requests[3] ?? "", /&lt;p&gt;A &amp;amp; B&lt;\/p&gt;/);
+});
+
+test("custom field type mismatch is rejected before mutation", async () => {
+  const requests: string[] = [];
+  const client = fakeClient([
+    response("<logInResponse/>", true),
+    response('<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:wi"><id>TC-1</id><type><id>testcase</id></type></getWorkItemByIdReturn></getWorkItemByIdResponse>'),
+    response('<getDefinedCustomFieldTypesResponse><getDefinedCustomFieldTypesReturn><id>steps</id><type>xsd:boolean</type><multi>false</multi><required>false</required></getDefinedCustomFieldTypesReturn></getDefinedCustomFieldTypesResponse>')
+  ], requests);
+  await assert.rejects(() => client.setWorkItemCustomFields({ projectId: "PROJECT", workItemId: "TC-1", fields: [{ key: "steps", value_type: "text", value: "<p>A</p>" }] }), /incompatible/);
+  assert.equal(requests.length, 3);
+  assert.doesNotMatch(requests.join("\n"), /<svc:setCustomField>/);
+});
+
 test("updateWorkItem uses the existing URI and only requested fields", async () => {
   const requests: string[] = [];
   const current = '<getWorkItemByIdResponse><getWorkItemByIdReturn uri="subterra:wi"><id>WI-1</id><title>Old</title></getWorkItemByIdReturn></getWorkItemByIdResponse>';

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { extname } from "node:path";
 import type { MarkdownQualityReport } from "./markdown.js";
+import { validateDocx } from "./docx.js";
 
 export interface EvidenceArtifactInput {
   path: string;
@@ -48,6 +49,10 @@ function validateArtifact(bytes: Uint8Array, format: string): { valid: boolean; 
   if (format === ".pdf") return buffer.subarray(0, 5).toString("ascii") === "%PDF-"
     ? { valid: true, validation: "pdf_header_valid" }
     : { valid: false, validation: "pdf_header_invalid" };
+  if (format === ".docx") {
+    const result = validateDocx(buffer);
+    return { valid: result.valid, validation: result.valid ? "docx_openxml_valid" : `docx_invalid:${result.errors.join(",")}` };
+  }
   const text = buffer.toString("utf8");
   if (format === ".json") {
     try { return { valid: true, validation: "json_parse_valid", parsed: JSON.parse(text) }; }

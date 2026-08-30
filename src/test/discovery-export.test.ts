@@ -74,6 +74,22 @@ test("document query is project-scoped and returns module metadata", async () =>
   assert.match(requests[1] ?? "", /<svc:resultsLimit>50<\/svc:resultsLimit>/);
 });
 
+test("baseline document export uses baseline module and work-item query contracts", async () => {
+  const requests: string[] = [];
+  const client = fake([
+    '<queryModulesInBaselineResponse><queryModulesInBaselineReturn uri="subterra:module:swr"><id>SWR</id><title>Baseline SWR</title><moduleLocation>Design/SWR</moduleLocation></queryModulesInBaselineReturn></queryModulesInBaselineResponse>',
+    '<queryWorkItemsInBaselineLimitedResponse><queryWorkItemsInBaselineLimitedReturn uri="subterra:wi:1"><id>REQ-1</id><outlineNumber>1.2</outlineNumber><moduleURI>subterra:module:swr</moduleURI></queryWorkItemsInBaselineLimitedReturn><queryWorkItemsInBaselineLimitedReturn uri="subterra:wi:2"><id>OTHER-1</id><moduleURI>subterra:module:other</moduleURI></queryWorkItemsInBaselineLimitedReturn></queryWorkItemsInBaselineLimitedResponse>'
+  ], requests);
+  const result = await client.getDocumentWorkItemsInBaseline("P1", "Design/SWR", "88", ["id", "moduleLocation"], ["id", "outlineNumber"], 100);
+  assert.equal(result.baseline_revision, "88");
+  assert.equal(result.scanned_project_work_items, 2);
+  assert.deepEqual(result.items.map((item) => item.id), ["REQ-1"]);
+  assert.match(requests[1] ?? "", /<svc:queryModulesInBaseline>/);
+  assert.match(requests[1] ?? "", /<svc:baselineRevision>88<\/svc:baselineRevision>/);
+  assert.match(requests[2] ?? "", /<svc:queryWorkItemsInBaselineLimited>/);
+  assert.match(requests[2] ?? "", /<svc:fields>module<\/svc:fields>/);
+});
+
 test("PDF export and attachment download decode SOAP base64", async () => {
   const requests: string[] = [];
   const client = fake([

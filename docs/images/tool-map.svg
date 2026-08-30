@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" role="img" aria-labelledby="title desc">
-  <title id="title">Polarion MCP v1.6 能力地图</title><desc id="desc">43 个工具按九个业务能力组清晰分区，突出统一导出、Markdown 与附件映射、质量门禁、证据报告和可恢复批处理。</desc>
+  <title id="title">Polarion MCP v1.7 能力地图</title><desc id="desc">49 个工具覆盖统一导出、DOCX、历史基线、结构化测试用例、自定义字段、需求治理和 Simulink 追踪。</desc>
   <rect width="1200" height="720" rx="26" fill="#07111f"/>
   <g font-family="Segoe UI,Microsoft YaHei,sans-serif">
-    <text x="54" y="62" fill="#f8fafc" font-size="30" font-weight="800">Polarion MCP v1.6 · 43 个工具</text><text x="54" y="92" fill="#94a3b8" font-size="15">项目识别、统一导出、Markdown 质量、证据报告、需求治理与 Simulink 追踪，一张图看清能力边界</text>
+    <text x="54" y="62" fill="#f8fafc" font-size="30" font-weight="800">Polarion MCP v1.7 · 49 个工具</text><text x="54" y="92" fill="#94a3b8" font-size="15">项目识别、DOCX、历史基线、结构化测试用例、需求治理与 Simulink 追踪，一张图看清能力边界</text>
     <g font-size="13">
       <g transform="translate(52 126)"><rect width="350" height="132" rx="18" fill="#0b2533" stroke="#22d3ee"/><text x="22" y="31" fill="#67e8f9" font-size="17" font-weight="750">连接、项目与摘要 · 5</text><text x="22" y="60" fill="#e2e8f0">status · current_user · accessible_projects</text><text x="22" y="84" fill="#e2e8f0">project_groups · project_summary</text><text x="22" y="111" fill="#94a3b8">层级、内容规模、完整性和范围证据</text></g>
       <g transform="translate(425 126)"><rect width="350" height="132" rx="18" fill="#0d2b25" stroke="#34d399"/><text x="22" y="31" fill="#6ee7b7" font-size="17" font-weight="750">文档、识别与导出 · 16</text><text x="22" y="56" fill="#e2e8f0">文档/需求 · SRS 发现与选优</text><text x="22" y="79" fill="#e2e8f0">统一导出 · PDF · JSON · HTML · Markdown</text><text x="22" y="102" fill="#e2e8f0">附件映射 · 质量门禁 · 证据报告 · batch</text><text x="22" y="124" fill="#94a3b8">覆盖率、缺图、格式、SHA-256、manifest、续跑</text></g>
