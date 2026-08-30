@@ -5,6 +5,11 @@
 | MCP tool or path | Unit/contract | MCP protocol | Live server | Status |
 |---|---:|---:|---:|---|
 | `polarion_status` | Yes | Yes | Authentication and WSDL verified | Complete |
+| `polarion_list_accessible_projects` | Yes | Yes | 当前账号递归发现 56 个可读项目 | Complete |
+| `polarion_list_documents` | Yes | Yes | BE14 项目返回 10 个 LiveDoc/Module | Complete |
+| `polarion_query_documents` | Yes | Yes | `title:Software` 在 BE14 项目返回 4 个候选；无效语法结构化报错 | Complete |
+| `polarion_export_document_pdf` | Yes | Yes | 最终回归完整 SWR 原生 PDF 导出 12,514,980 字节并生成 SHA-256 | Complete |
+| `polarion_get_attachment` | Yes | Yes | 只读下载 `SPE-520` 既有 PNG 附件 402,540 字节并生成 SHA-256 | Complete |
 | `polarion_get_document` | Yes | Yes | LiveDoc metadata verified | Complete |
 | `polarion_list_document_requirements` | Yes | Yes | Document work-item list verified | Complete |
 | `polarion_get_work_item` | Yes | Yes | Work-item readback verified | Complete |

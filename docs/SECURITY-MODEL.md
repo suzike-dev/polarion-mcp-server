@@ -6,6 +6,7 @@
 2. The server derives project context only from an explicit project ID, a configured default, or a same-origin Polarion URL.
 3. The local launcher decrypts credentials only for the child process.
 4. Polarion authenticates every SOAP session and enforces project permissions and workflow rules.
+5. Binary exports are confined to `POLARION_EXPORT_ROOT`; callers can select only a relative child directory and cannot overwrite a different existing file.
 
 ## Write protection
 
@@ -37,6 +38,10 @@ On non-Windows systems, run the server manually with environment variables suppl
 ## Network policy
 
 HTTPS is required for non-local Polarion servers. HTTP is accepted automatically only for `localhost` and `127.0.0.1`; other test systems require the explicit `POLARION_ALLOW_INSECURE_HTTP=true` override.
+
+## Read-only export isolation
+
+Project discovery, Module queries, PDF export and attachment download never call Polarion mutation operations. PDF and attachment tools do create local artifacts, so their MCP `readOnlyHint` is false even though Polarion remains read-only; they are marked non-destructive and idempotent. Files can exist only below an absolute configured export root. Lexical paths and filesystem-resolved real paths are both checked, including rejection of symlink/junction escape. A fully written temporary file is atomically hard-linked into its final name without replacement, and a same-name different-content target is rejected. Authenticated integration tests force `POLARION_WRITES_ENABLED=false` and use a newly generated temporary export root.
 
 ## Rich text
 

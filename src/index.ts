@@ -3,6 +3,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import * as z from "zod/v4";
+import { writeExportArtifact } from "./artifacts.js";
 import { loadConfig } from "./config.js";
 import {
   requireWriteConfirmation,
@@ -37,6 +38,13 @@ const responseFormatSchema = z
 
 const readOnlyAnnotations = {
   readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: true
+} as const;
+
+const localArtifactAnnotations = {
+  readOnlyHint: false,
   destructiveHint: false,
   idempotentHint: true,
   openWorldHint: true
@@ -99,6 +107,33 @@ const defaultFields = [
   "created",
   "updated"
 ];
+
+const defaultDocumentFields = [
+  "id",
+  "title",
+  "type",
+  "status",
+  "location",
+  "moduleLocation",
+  "moduleName",
+  "moduleFolder",
+  "project",
+  "author",
+  "created",
+  "updated",
+  "updatedBy"
+];
+
+function defaultExportName(value: string | undefined, extension: string): string {
+  const stem = (value?.trim() || "polarion-export")
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
+    .replace(/\s+/g, " ")
+    .slice(0, 180)
+    .replace(/[. ]+$/g, "") || "polarion-export";
+  const normalizedExtension = extension.replace(/^\./, "");
+  if (!normalizedExtension || stem.toLocaleLowerCase().endsWith(`.${normalizedExtension.toLocaleLowerCase()}`)) return stem;
+  return `${stem}.${normalizedExtension}`;
+}
 
 function errorResult(operation: string, error: unknown): { content: [{ type: "text"; text: string }]; isError: true } {
   return {
@@ -177,6 +212,228 @@ export function createServer(): McpServer {
         };
       } catch (error: unknown) {
         return errorResult("文档读取", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_list_accessible_projects",
+    {
+      title: "列出当前用户可访问的 Polarion 项目",
+      description:
+        "当用户要盘点当前账号可读取哪些 Polarion 项目、按名称或 ID 筛选候选项目，或在批量需求导出前建立项目范围清单时使用；只读取项目组和项目元数据，不修改 Polarion。",
+      inputSchema: z
+        .object({
+          root_group_uri: z.string().min(1).max(2000).optional(),
+          include_inactive: z.boolean().default(false),
+          name_include: z.array(z.string().min(1).max(100)).max(50).default([]),
+          name_exclude: z.array(z.string().min(1).max(100)).max(50).default([]),
+          id_include: z.array(z.string().min(1).max(128)).max(100).default([]),
+          id_exclude: z.array(z.string().min(1).max(128)).max(100).default([]),
+          limit: z.number().int().min(1).max(2000).default(500),
+          response_format: responseFormatSchema
+        })
+        .strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ root_group_uri, include_inactive, name_include, name_exclude, id_include, id_exclude, limit, response_format }) => {
+      try {
+        const discovered = await client.listAccessibleProjects(root_group_uri);
+        const includesName = name_include.map((value) => value.toLocaleLowerCase());
+        const excludesName = name_exclude.map((value) => value.toLocaleLowerCase());
+        const includedIds = new Set(id_include);
+        const excludedIds = new Set(id_exclude);
+        const projects = [];
+        const skipped: Array<{ project_id?: string | undefined; project_name?: string | undefined; reasons: string[] }> = [];
+        for (const project of discovered.projects) {
+          const reasons: string[] = [];
+          const id = project.id ?? "";
+          const name = (project.name ?? "").toLocaleLowerCase();
+          if (!include_inactive && project.active === false) reasons.push("inactive");
+          if (includedIds.size > 0 && !includedIds.has(id)) reasons.push("id_not_included");
+          if (excludedIds.has(id)) reasons.push("id_excluded");
+          if (includesName.length > 0 && !includesName.some((token) => name.includes(token))) reasons.push("name_not_included");
+          if (excludesName.some((token) => name.includes(token))) reasons.push("name_excluded");
+          if (reasons.length > 0) skipped.push({ project_id: project.id, project_name: project.name, reasons });
+          else if (projects.length < limit) projects.push(project);
+          else skipped.push({ project_id: project.id, project_name: project.name, reasons: ["limit_exceeded"] });
+        }
+        const data = {
+          root_group: discovered.root_group,
+          discovered_count: discovered.projects.length,
+          returned_count: projects.length,
+          projects,
+          skipped_projects: skipped
+        };
+        const markdown = [
+          "# Polarion 可访问项目",
+          "",
+          `发现 ${data.discovered_count} 个项目，返回 ${data.returned_count} 个，跳过 ${skipped.length} 个。`,
+          "",
+          ...projects.map((project) => `- ${project.id ?? "未知 ID"}：${project.name ?? "未命名"}（${project.active === false ? "停用" : "活动或状态未知"}）`)
+        ].join("\n");
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("项目发现", error);
+      }
+    }
+  );
+
+  const documentQuerySchema = z
+    .object({
+      query: z.string().max(1000).default(""),
+      sort: z.string().min(1).max(100).default("updated"),
+      limit: z.number().int().min(1).max(500).default(100),
+      project_id: projectIdSchema,
+      polarion_url: polarionUrlSchema,
+      response_format: responseFormatSchema
+    })
+    .strict();
+
+  const queryDocuments = async (input: {
+    query: string;
+    sort: string;
+    limit: number;
+    project_id?: string | undefined;
+    polarion_url?: string | undefined;
+    response_format: "markdown" | "json";
+  }, operation: string) => {
+    try {
+      const context = resolvePolarionContext(config, { projectId: input.project_id, polarionUrl: input.polarion_url });
+      const documents = await client.queryDocuments(context.projectId, input.query, input.sort, defaultDocumentFields, input.limit);
+      const data = { project_id: context.projectId, query: input.query, count: documents.length, limit: input.limit, documents };
+      const markdown = [
+        `# ${context.projectId} Polarion 文档`,
+        "",
+        `返回 ${documents.length} 个 LiveDoc/Module。`,
+        "",
+        ...documents.map((document) => `- ${document.module_location ?? document.location ?? document.id ?? "未知位置"}：${document.title ?? "无标题"}（${document.status ?? "状态未知"}）`)
+      ].join("\n");
+      return { content: [{ type: "text" as const, text: textResult(data, markdown, input.response_format) }], structuredContent: data };
+    } catch (error: unknown) {
+      return errorResult(operation, error);
+    }
+  };
+
+  server.registerTool(
+    "polarion_list_documents",
+    {
+      title: "列出项目中的 Polarion 文档",
+      description:
+        "当用户要枚举指定项目下有哪些 LiveDoc/Module、寻找需求文档候选或在导出前核对文档位置时使用；返回文档元数据，不读取全部工作项正文。",
+      inputSchema: documentQuerySchema.omit({ query: true }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async (input) => queryDocuments({ ...input, query: "" }, "文档列表读取")
+  );
+
+  server.registerTool(
+    "polarion_query_documents",
+    {
+      title: "按条件查询 Polarion 文档",
+      description:
+        "当用户要在指定项目中按标题、状态、类型、位置或其他 Polarion Module 查询条件筛选 LiveDoc 候选时使用；查询会自动限定在目标项目内。",
+      inputSchema: documentQuerySchema,
+      annotations: readOnlyAnnotations
+    },
+    async (input) => queryDocuments(input, "文档查询")
+  );
+
+  server.registerTool(
+    "polarion_export_document_pdf",
+    {
+      title: "导出 Polarion 文档 PDF",
+      description:
+        "当用户要把一个已知 Polarion LiveDoc 通过服务器原生导出能力保存为 PDF 证据或离线文档时使用；只读取 Polarion，文件仅写入配置的隔离导出根目录。",
+      inputSchema: z.object({
+        location: z.string().min(1).max(500).optional(),
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        output_directory: z.string().min(1).max(500).optional().describe("POLARION_EXPORT_ROOT 下的相对目录。"),
+        file_name: z.string().min(1).max(200).regex(/\.pdf$/i, "PDF 导出文件名必须以 .pdf 结尾。").optional(),
+        paper_size: z.enum(["A4", "A3", "Letter", "Legal"]).default("A4"),
+        orientation: z.enum(["portrait", "landscape"]).default("portrait"),
+        fit_to_page_width: z.boolean().default(true),
+        generate_bookmarks: z.boolean().default(true),
+        include_header_footer: z.boolean().default(true),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: localArtifactAnnotations
+    },
+    async ({ location, project_id, polarion_url, output_directory, file_name, paper_size, orientation, fit_to_page_width, generate_bookmarks, include_header_footer, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const documentLocation = resolveDocumentLocation(config, context, location);
+        const document = await client.getDocument(context.projectId, documentLocation);
+        if (!document.uri) throw new Error(`文档 '${documentLocation}' 未返回 URI。`);
+        const content = await client.exportDocumentToPdf(document.uri, {
+          paperSize: paper_size,
+          orientation,
+          fitToPageWidth: fit_to_page_width,
+          generateBookmarks: generate_bookmarks,
+          includeHeaderFooter: include_header_footer
+        });
+        if (content.subarray(0, 5).toString("ascii") !== "%PDF-") throw new Error("Polarion 返回内容不是有效的 PDF 文件头。");
+        const artifact = await writeExportArtifact({
+          exportRoot: config.exportRoot!,
+          outputDirectory: output_directory,
+          fileName: file_name ?? defaultExportName(document.title ?? document.id, "pdf"),
+          data: content,
+          sourceUri: document.uri
+        });
+        const data = { project_id: context.projectId, document_location: documentLocation, document, artifact };
+        const markdown = `已只读导出 Polarion 文档 PDF：${artifact.path}\n\n- 字节数：${artifact.bytes}\n- SHA-256：${artifact.sha256}\n- 复用既有同内容文件：${artifact.reused}`;
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("PDF 导出", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_get_attachment",
+    {
+      title: "下载 Polarion 工作项附件",
+      description:
+        "当用户要下载指定工作项中的附件、图片或评审证据，并保留来源、大小和哈希信息时使用；只读取 Polarion，文件仅写入配置的隔离导出根目录。",
+      inputSchema: z.object({
+        work_item_id: workItemIdSchema,
+        attachment_id: z.string().min(1).max(200),
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        output_directory: z.string().min(1).max(500).optional().describe("POLARION_EXPORT_ROOT 下的相对目录。"),
+        file_name: z.string().min(1).max(200).optional(),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: localArtifactAnnotations
+    },
+    async ({ work_item_id, attachment_id, project_id, polarion_url, output_directory, file_name, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const item = await client.getWorkItem(context.projectId, work_item_id);
+        if (!item.uri) throw new Error(`工作项 '${work_item_id}' 未返回 URI。`);
+        const metadata = item.attachments.find((attachment) => attachment.id === attachment_id);
+        if (!metadata) throw new Error(`工作项 '${work_item_id}' 中不存在附件 '${attachment_id}'。`);
+        const content = await client.getAttachmentContent(item.uri, attachment_id);
+        const artifact = await writeExportArtifact({
+          exportRoot: config.exportRoot!,
+          outputDirectory: output_directory,
+          fileName: file_name ?? defaultExportName(metadata.file_name ?? metadata.title ?? attachment_id, metadata.file_name ? "" : "bin"),
+          data: content,
+          sourceUri: metadata.uri ?? item.uri
+        });
+        const data = {
+          project_id: context.projectId,
+          work_item_id,
+          attachment_id,
+          attachment: metadata,
+          length_matches_metadata: metadata.length === undefined ? undefined : metadata.length === artifact.bytes,
+          artifact
+        };
+        const markdown = `已只读下载附件：${artifact.path}\n\n- 字节数：${artifact.bytes}\n- SHA-256：${artifact.sha256}\n- 复用既有同内容文件：${artifact.reused}`;
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("附件下载", error);
       }
     }
   );

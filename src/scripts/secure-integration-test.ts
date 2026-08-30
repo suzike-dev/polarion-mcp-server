@@ -63,6 +63,14 @@ try {
   );
   if (typeof currentUser.id !== "string") throw new Error("Current Polarion user did not return an ID.");
 
+  const accessibleProjects = structured(await client.callTool({
+    name: "polarion_list_accessible_projects",
+    arguments: { include_inactive: true, limit: 10, response_format: "json" }
+  }));
+  if (typeof accessibleProjects.discovered_count !== "number" || !Array.isArray(accessibleProjects.projects)) {
+    throw new Error("Project discovery did not return a structured project inventory.");
+  }
+
   let guardedWritesRejected: Record<string, boolean> | undefined;
   if (projectId) {
     const dummyId = "MCP-NOT-A-REAL-WI";
@@ -177,6 +185,14 @@ try {
 
   let documentSummary: UnknownRecord | undefined;
   if (projectId && documentLocation) {
+    const documents = structured(await client.callTool({
+      name: "polarion_list_documents",
+      arguments: { project_id: projectId, limit: 100, response_format: "json" }
+    }));
+    const queriedDocuments = structured(await client.callTool({
+      name: "polarion_query_documents",
+      arguments: { project_id: projectId, query: "title:Software", limit: 10, response_format: "json" }
+    }));
     const document = structured(
       await client.callTool({
         name: "polarion_get_document",
@@ -195,10 +211,27 @@ try {
         }
       })
     );
+    const pdfExport = structured(await client.callTool({
+      name: "polarion_export_document_pdf",
+      arguments: {
+        project_id: projectId,
+        location: documentLocation,
+        output_directory: "secure-integration",
+        file_name: "document.pdf",
+        response_format: "json"
+      }
+    }, { timeout: 120_000 }));
+    if (!isRecord(pdfExport.artifact) || typeof pdfExport.artifact.sha256 !== "string") {
+      throw new Error("PDF export did not return a verified artifact.");
+    }
     documentSummary = {
       id_present: typeof document.id === "string",
       uri_present: typeof document.uri === "string",
-      first_page_count: page.count
+      first_page_count: page.count,
+      listed_document_count: documents.count,
+      queried_document_count: queriedDocuments.count,
+      pdf_bytes: pdfExport.artifact.bytes,
+      pdf_sha256_present: true
     };
   }
 
@@ -236,6 +269,26 @@ try {
       name: "polarion_get_work_item_history",
       arguments: { project_id: projectId, work_item_id: workItemId, response_format: "json" }
     }));
+    let attachmentDownload: UnknownRecord | undefined;
+    if (Array.isArray(item.attachments)) {
+      const firstAttachment = item.attachments.find((value) => isRecord(value) && typeof value.id === "string");
+      if (isRecord(firstAttachment) && typeof firstAttachment.id === "string") {
+        const downloaded = structured(await client.callTool({
+          name: "polarion_get_attachment",
+          arguments: {
+            project_id: projectId,
+            work_item_id: workItemId,
+            attachment_id: firstAttachment.id,
+            output_directory: "secure-integration",
+            response_format: "json"
+          }
+        }));
+        if (!isRecord(downloaded.artifact) || typeof downloaded.artifact.sha256 !== "string") {
+          throw new Error("Attachment download did not return a verified artifact.");
+        }
+        attachmentDownload = { bytes: downloaded.artifact.bytes, sha256_present: true };
+      }
+    }
     workItemSummary = {
       id_matches: item.id === workItemId,
       title_present: typeof item.title === "string",
@@ -250,7 +303,54 @@ try {
       unavailable_action_count: Array.isArray(workflowActions.unavailable) ? workflowActions.unavailable.length : 0
       ,allowed_assignee_count: allowedAssignees.count
       ,history_change_count: history.count
+      ,attachment_download: attachmentDownload
     };
+  }
+
+  let attachmentReadSummary: UnknownRecord | undefined;
+  if (projectId) {
+    const candidates = structured(await client.callTool({
+      name: "polarion_query_work_items",
+      arguments: {
+        project_id: projectId,
+        query: "HAS_VALUE:attachments",
+        offset: 0,
+        limit: 10,
+        response_format: "json"
+      }
+    }, { timeout: 120_000 }));
+    if (Array.isArray(candidates.items)) {
+      for (const candidate of candidates.items) {
+        if (!isRecord(candidate) || typeof candidate.id !== "string") continue;
+        const fullItem = structured(await client.callTool({
+          name: "polarion_get_work_item",
+          arguments: { project_id: projectId, work_item_id: candidate.id, response_format: "json" }
+        }));
+        if (!Array.isArray(fullItem.attachments)) continue;
+        const metadata = fullItem.attachments.find((value) => isRecord(value) && typeof value.id === "string");
+        if (!isRecord(metadata) || typeof metadata.id !== "string") continue;
+        const downloaded = structured(await client.callTool({
+          name: "polarion_get_attachment",
+          arguments: {
+            project_id: projectId,
+            work_item_id: candidate.id,
+            attachment_id: metadata.id,
+            output_directory: "secure-integration",
+            response_format: "json"
+          }
+        }, { timeout: 120_000 }));
+        if (!isRecord(downloaded.artifact) || typeof downloaded.artifact.sha256 !== "string") {
+          throw new Error("Attachment download did not return a verified artifact.");
+        }
+        attachmentReadSummary = {
+          work_item_id: candidate.id,
+          attachment_id: metadata.id,
+          bytes: downloaded.artifact.bytes,
+          sha256_present: true
+        };
+        break;
+      }
+    }
   }
 
   process.stdout.write(
@@ -259,11 +359,13 @@ try {
         authenticated: true,
         current_user_id_present: true,
         writes_enabled: false,
+        accessible_project_count: accessibleProjects.discovered_count,
         correctly_confirmed_mutations_rejected_by_read_only_mode: guardedWritesRejected,
         link_roles: linkRoleSummary,
         baselines: baselineSummary,
         document: documentSummary,
         work_item: workItemSummary
+        ,attachment_read: attachmentReadSummary
       },
       null,
       2

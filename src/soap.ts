@@ -13,6 +13,8 @@ import type {
   PolarionEnumOption,
   PolarionHistoryChange,
   PolarionLink,
+  PolarionProject,
+  PolarionProjectGroup,
   PolarionUserSummary,
   PolarionWorkflowAction,
   PolarionWorkItem,
@@ -361,7 +363,42 @@ export function normalizeDocument(value: unknown): PolarionDocument {
     module_name: stringValue(item.moduleName),
     module_folder: stringValue(item.moduleFolder),
     uri: stringValue(item["@_uri"] ?? item.uri),
-    updated: stringValue(item.updated)
+    project_id: isRecord(item.project) ? stringValue(item.project.id) : undefined,
+    created: stringValue(item.created),
+    updated: stringValue(item.updated),
+    author: normalizeUser(item.author),
+    updated_by: normalizeUser(item.updatedBy)
+  };
+}
+
+export function normalizeProjectGroup(value: unknown): PolarionProjectGroup {
+  const item = isRecord(value) ? value : {};
+  return {
+    name: stringValue(item.name),
+    location: stringValue(item.location),
+    parent_uri: stringValue(item.parentURI),
+    group_uris: normalizeStringArray(item.groupURIs),
+    project_ids: normalizeStringArray(item.projectIDs),
+    uri: stringValue(item["@_uri"] ?? item.uri),
+    unresolvable: booleanValue(item["@_unresolvable"] ?? item.unresolvable)
+  };
+}
+
+export function normalizeProject(value: unknown): PolarionProject {
+  const item = isRecord(value) ? value : {};
+  return {
+    id: stringValue(item.id),
+    name: stringValue(item.name),
+    description: stringValue(item.description),
+    active: booleanValue(item.active),
+    location: stringValue(item.location),
+    project_group_uri: stringValue(item.projectGroupURI),
+    tracker_prefix: stringValue(item.trackerPrefix),
+    start: stringValue(item.start),
+    finish: stringValue(item.finish),
+    lead: normalizeUser(item.lead),
+    uri: stringValue(item["@_uri"] ?? item.uri),
+    unresolvable: booleanValue(item["@_unresolvable"] ?? item.unresolvable)
   };
 }
 
@@ -376,12 +413,29 @@ function normalizeEnumOption(value: unknown): PolarionEnumOption {
   };
 }
 
-function sanitizeError(message: string, config: PolarionConfig): string {
+function sanitizeError(message: string, config: PolarionConfig, additionalSecrets: string[] = []): string {
   let result = message;
-  for (const secret of [config.password, config.accessToken]) {
+  for (const secret of [config.password, config.accessToken, ...additionalSecrets]) {
     if (secret) result = result.replaceAll(secret, "[REDACTED]");
   }
-  return result.replace(/\s+/g, " ").trim();
+  return result
+    .replace(/(authorization\s*[:=]\s*)(?:bearer\s+)?[^\s,;]+/gi, "$1[REDACTED]")
+    .replace(/((?:set-)?cookie\s*[:=]\s*)[^\r\n]+/gi, "$1[REDACTED]")
+    .replace(/(JSESSIONID=)[^;\s]+/gi, "$1[REDACTED]")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function decodeSoapBase64(encoded: string, label: string): Buffer {
+  const normalized = encoded.replace(/\s+/g, "");
+  if (normalized.length === 0 || normalized.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(normalized)) {
+    throw new Error(`${label} returned invalid Base64 content.`);
+  }
+  const decoded = Buffer.from(normalized, "base64");
+  if (decoded.toString("base64") !== normalized) {
+    throw new Error(`${label} returned non-canonical Base64 content.`);
+  }
+  return decoded;
 }
 
 function cookiePairs(headers: Headers): string | undefined {
@@ -485,7 +539,7 @@ export class PolarionSoapClient {
       if (error instanceof Error && error.name === "AbortError") {
         throw new Error(`Polarion request timed out after ${this.config.timeoutMs} ms.`);
       }
-      throw new Error(sanitizeError(message, this.config));
+      throw new Error(sanitizeError(message, this.config, [this.sessionId ?? "", this.cookie ?? ""]));
     } finally {
       clearTimeout(timer);
     }
@@ -964,6 +1018,106 @@ export class PolarionSoapClient {
         `<svc:location>${escapeXml(location)}</svc:location>`
     );
     return normalizeDocument(unwrapSoapReturn(xml, "getModuleByLocationReturn"));
+  }
+
+  public async listAccessibleProjects(rootGroupUri?: string): Promise<{
+    root_group: PolarionProjectGroup;
+    projects: PolarionProject[];
+  }> {
+    await this.authenticate();
+    let rootGroup: PolarionProjectGroup;
+    if (rootGroupUri) {
+      rootGroup = {
+        group_uris: [],
+        project_ids: [],
+        uri: rootGroupUri
+      };
+    } else {
+      const rootXml = await this.request(
+        "ProjectWebService",
+        PROJECT_SERVICE_NAMESPACE,
+        "getRootProjectGroup",
+        ""
+      );
+      rootGroup = normalizeProjectGroup(unwrapSoapReturn(rootXml, "getRootProjectGroupReturn"));
+    }
+    if (!rootGroup.uri) throw new Error("Polarion root project group did not return a URI.");
+    const projectsXml = await this.request(
+      "ProjectWebService",
+      PROJECT_SERVICE_NAMESPACE,
+      "getDeepContainedProjects",
+      `<svc:projectGroupURI>${escapeXml(rootGroup.uri)}</svc:projectGroupURI>`
+    );
+    const projects = asArray(unwrapSoapReturn(projectsXml, "getDeepContainedProjectsReturn"))
+      .map(normalizeProject)
+      .filter((project) => !project.unresolvable && Boolean(project.id));
+    return { root_group: rootGroup, projects };
+  }
+
+  public async queryDocuments(
+    projectId: string,
+    query: string,
+    sort: string,
+    fields: string[],
+    resultsLimit: number
+  ): Promise<PolarionDocument[]> {
+    await this.authenticate();
+    const scopedQuery = query.trim()
+      ? `project.id:${projectId} AND (${query.trim()})`
+      : `project.id:${projectId}`;
+    const fieldXml = fields.map((field) => `<svc:fields>${escapeXml(field)}</svc:fields>`).join("");
+    const xml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "queryModules",
+      `<svc:query>${escapeXml(scopedQuery)}</svc:query>` +
+        `<svc:sort>${escapeXml(sort)}</svc:sort>${fieldXml}` +
+        `<svc:resultsLimit>${resultsLimit}</svc:resultsLimit>`
+    );
+    return asArray(unwrapSoapReturn(xml, "queryModulesReturn")).map(normalizeDocument);
+  }
+
+  public async exportDocumentToPdf(
+    documentUri: string,
+    properties: {
+      paperSize: string;
+      orientation: "portrait" | "landscape";
+      fitToPageWidth: boolean;
+      generateBookmarks: boolean;
+      includeHeaderFooter: boolean;
+    }
+  ): Promise<Buffer> {
+    await this.authenticate();
+    const xml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "exportDocumentToPDF",
+      `<svc:uri>${escapeXml(documentUri)}</svc:uri>` +
+        `<svc:exportPdfProperties>` +
+        `<trk:paperSize>${escapeXml(properties.paperSize)}</trk:paperSize>` +
+        `<trk:orientation>${properties.orientation}</trk:orientation>` +
+        `<trk:fitToPageWidth>${properties.fitToPageWidth}</trk:fitToPageWidth>` +
+        `<trk:generateBookmarks>${properties.generateBookmarks}</trk:generateBookmarks>` +
+        `<trk:includeHeaderFooter>${properties.includeHeaderFooter}</trk:includeHeaderFooter>` +
+        `</svc:exportPdfProperties>`
+    );
+    const encoded = stringValue(unwrapSoapReturn(xml, "exportDocumentToPDFReturn"));
+    if (!encoded) throw new Error("Polarion PDF export returned no content.");
+    return decodeSoapBase64(encoded, "Polarion PDF export");
+  }
+
+  public async getAttachmentContent(workItemUri: string, attachmentId: string): Promise<Buffer> {
+    await this.authenticate();
+    const xml = await this.request(
+      "TrackerWebService",
+      TRACKER_SERVICE_NAMESPACE,
+      "getAttachment",
+      `<svc:workitemURI>${escapeXml(workItemUri)}</svc:workitemURI>` +
+        `<svc:attachmentId>${escapeXml(attachmentId)}</svc:attachmentId>`
+    );
+    const encoded = stringValue(unwrapSoapReturn(xml, "getAttachmentReturn"));
+    if (!encoded) throw new Error(`Polarion attachment '${attachmentId}' returned no content.`);
+    return decodeSoapBase64(encoded, `Polarion attachment '${attachmentId}'`);
   }
 
   public async queryWorkItems(

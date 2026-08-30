@@ -19,3 +19,20 @@ test("normal configuration enables write capabilities unless an administrator ex
     else process.env.POLARION_WRITES_ENABLED = savedWritesEnabled;
   }
 });
+
+test("export root defaults to an isolated absolute path and rejects relative configuration", () => {
+  const savedBaseUrl = process.env.POLARION_BASE_URL;
+  const savedExportRoot = process.env.POLARION_EXPORT_ROOT;
+  try {
+    process.env.POLARION_BASE_URL = "https://polarion.example/polarion";
+    delete process.env.POLARION_EXPORT_ROOT;
+    assert.match(loadConfig().exportRoot ?? "", /polarion-mcp-exports$/);
+    process.env.POLARION_EXPORT_ROOT = "relative/export";
+    assert.throws(() => loadConfig(), /must be an absolute path/);
+  } finally {
+    if (savedBaseUrl === undefined) delete process.env.POLARION_BASE_URL;
+    else process.env.POLARION_BASE_URL = savedBaseUrl;
+    if (savedExportRoot === undefined) delete process.env.POLARION_EXPORT_ROOT;
+    else process.env.POLARION_EXPORT_ROOT = savedExportRoot;
+  }
+});

@@ -7,6 +7,8 @@ The server is a local stdio MCP written in strict TypeScript. It communicates wi
 - `src/index.ts`: tool schemas, annotations, confirmation gates, and MCP handlers.
 - `src/context.ts`: project/document resolution from explicit IDs and same-origin portal URLs.
 - `src/soap.ts`: SOAP 1.1 sessions, XML parsing, response normalization, and CRUD operations.
+- `src/artifacts.ts`: isolated binary export, path-containment checks, atomic file creation, SHA-256 evidence, same-content reuse, and conflicting-overwrite rejection.
+- Project discovery uses `getRootProjectGroup` plus `getDeepContainedProjects`; document discovery uses project-scoped `queryModules`. Native PDF and attachment bytes use `exportDocumentToPDF` and `getAttachment` without changing Polarion state.
 - Traceability operations use Polarion's `workitem-link-role` enumeration plus `addLinkedItem`/`removeLinkedItem`, followed by target-side `getBackLinkedWorkitems` verification of the exact source URI and role.
 - Declarative Simulink synchronization compares a bounded desired manifest with independently read remote hyperlinks. Its digest binds the complete desired state, current state, work-item scope, URL prefixes, and roles. Execution journals confirmed mutations and performs final independent readback; because Polarion hyperlink SOAP lacks atomic conditional writes, failures expose confirmed/unknown state and require a fresh preflight instead of automatic rollback.
 - Review context is normalized from the WorkItem SOAP graph; workflow inspection combines `getAvailableActions` and `getUnavailableActions` without side effects. Formal transitions recheck the selected action, call `performWorkflowAction`, and read back the target status.

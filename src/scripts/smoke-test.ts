@@ -34,12 +34,16 @@ try {
     "polarion_batch_workflow",
     "polarion_create_work_item",
     "polarion_delete_work_item",
+    "polarion_export_document_pdf",
+    "polarion_get_attachment",
     "polarion_get_current_user",
     "polarion_get_document",
     "polarion_get_work_item",
     "polarion_get_work_item_history",
+    "polarion_list_accessible_projects",
     "polarion_list_allowed_assignees",
     "polarion_list_document_requirements",
+    "polarion_list_documents",
     "polarion_list_link_roles",
     "polarion_list_project_users",
     "polarion_list_work_item_actions",
@@ -49,6 +53,7 @@ try {
     "polarion_manage_work_item_attachment",
     "polarion_perform_work_item_action",
     "polarion_query_baselines",
+    "polarion_query_documents",
     "polarion_query_work_items",
     "polarion_remove_work_item_link",
     "polarion_set_comment_resolved",
@@ -65,7 +70,8 @@ try {
     }
     const annotations = tool.annotations;
     if (!annotations) throw new Error(`${tool.name} is missing MCP annotations.`);
-    const isRead = !["create", "update", "delete", "add_", "remove_", "set_", "perform_", "manage_", "batch_workflow", "batch_simulink_trace", "sync_simulink_trace"].some((verb) =>
+    const createsLocalArtifact = ["polarion_export_document_pdf", "polarion_get_attachment"].includes(tool.name);
+    const isRead = !createsLocalArtifact && !["create", "update", "delete", "add_", "remove_", "set_", "perform_", "manage_", "batch_workflow", "batch_simulink_trace", "sync_simulink_trace"].some((verb) =>
       tool.name.includes(verb)
     );
     if (Boolean(annotations.readOnlyHint) !== isRead) {
@@ -74,11 +80,16 @@ try {
     if (["polarion_delete_work_item", "polarion_remove_work_item_link", "polarion_perform_work_item_action", "polarion_batch_workflow", "polarion_manage_work_item_assignee", "polarion_manage_work_item_approval", "polarion_manage_work_item_attachment", "polarion_manage_simulink_trace", "polarion_batch_simulink_trace", "polarion_sync_simulink_trace"].includes(tool.name) && annotations.destructiveHint !== true) {
       throw new Error(`${tool.name} must be marked destructive.`);
     }
+    if (createsLocalArtifact && (annotations.destructiveHint !== false || annotations.idempotentHint !== true)) {
+      throw new Error(`${tool.name} must declare a non-destructive, idempotent local-file side effect.`);
+    }
   }
   const queryTool = tools.tools.find((tool) => tool.name === "polarion_query_work_items");
   const updateTool = tools.tools.find((tool) => tool.name === "polarion_update_work_item");
   const addLinkTool = tools.tools.find((tool) => tool.name === "polarion_add_work_item_link");
   const workflowTool = tools.tools.find((tool) => tool.name === "polarion_perform_work_item_action");
+  const pdfExportTool = tools.tools.find((tool) => tool.name === "polarion_export_document_pdf");
+  const attachmentDownloadTool = tools.tools.find((tool) => tool.name === "polarion_get_attachment");
   if (!Object.hasOwn(schemaProperties(queryTool), "offset")) {
     throw new Error("polarion_query_work_items must expose offset pagination.");
   }
@@ -90,6 +101,9 @@ try {
   }
   if (!Object.hasOwn(schemaProperties(workflowTool), "action_id") || !Object.hasOwn(schemaProperties(workflowTool), "expected_updated")) {
     throw new Error("polarion_perform_work_item_action must expose action_id and expected_updated.");
+  }
+  if (!Object.hasOwn(schemaProperties(pdfExportTool), "output_directory") || !Object.hasOwn(schemaProperties(attachmentDownloadTool), "output_directory")) {
+    throw new Error("Read-only export tools must expose an isolated relative output_directory.");
   }
   const blockedWrite = await client.callTool({
     name: "polarion_create_work_item",
@@ -105,7 +119,7 @@ try {
   if (!blockedWrite.isError || blockedText?.type !== "text" || !/writes are disabled/.test(blockedText.text)) {
     throw new Error("Write-disabled mode did not reject a create before network access.");
   }
-  process.stdout.write(`${JSON.stringify({ tools: names, trigger_descriptions_verified: true, annotations_verified: true, schemas_verified: true, explicit_read_only_verified: true }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ tools: names, trigger_descriptions_verified: true, annotations_verified: true, schemas_verified: true, polarion_write_disabled_verified: true, local_artifact_side_effects_verified: true }, null, 2)}\n`);
 } finally {
   await client.close();
 }

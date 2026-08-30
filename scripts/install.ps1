@@ -3,6 +3,7 @@ param(
     [string]$BaseUrl,
     [string]$DefaultProject,
     [string]$DefaultDocumentLocation,
+    [string]$ExportRoot,
     [ValidateSet('password', 'access_token')]
     [string]$AuthMode = 'password',
     [string]$McpName = 'polarion',
@@ -97,6 +98,12 @@ if ($DefaultProject) {
 }
 if ($DefaultDocumentLocation) {
     $arguments += @('--env', "POLARION_DOCUMENT_LOCATION=$DefaultDocumentLocation")
+}
+if ($ExportRoot) {
+    if (-not [IO.Path]::IsPathFullyQualified($ExportRoot)) {
+        throw 'ExportRoot must be an absolute path.'
+    }
+    $arguments += @('--env', "POLARION_EXPORT_ROOT=$([IO.Path]::GetFullPath($ExportRoot))")
 }
 $arguments += @(
     '--', $powershellExe,

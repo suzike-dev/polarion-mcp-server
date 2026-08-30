@@ -9,9 +9,44 @@ export interface PolarionConfig {
   password?: string | undefined;
   accessToken?: string | undefined;
   timeoutMs: number;
+  exportRoot?: string | undefined;
   writeEnabled?: boolean | undefined;
   writeProjectIds?: string[] | undefined;
   writeDocumentLocations?: string[] | undefined;
+}
+
+export interface PolarionProjectGroup {
+  name?: string | undefined;
+  location?: string | undefined;
+  parent_uri?: string | undefined;
+  group_uris: string[];
+  project_ids: string[];
+  uri?: string | undefined;
+  unresolvable?: boolean | undefined;
+}
+
+export interface PolarionProject {
+  id?: string | undefined;
+  name?: string | undefined;
+  description?: string | undefined;
+  active?: boolean | undefined;
+  location?: string | undefined;
+  project_group_uri?: string | undefined;
+  tracker_prefix?: string | undefined;
+  start?: string | undefined;
+  finish?: string | undefined;
+  lead?: PolarionUserSummary | undefined;
+  uri?: string | undefined;
+  unresolvable?: boolean | undefined;
+}
+
+export interface PolarionExportArtifact {
+  path: string;
+  file_name: string;
+  bytes: number;
+  sha256: string;
+  reused: boolean;
+  source_uri?: string | undefined;
 }
 
 export interface ConnectionStatus {
@@ -203,7 +238,11 @@ export interface PolarionDocument {
   module_name?: string | undefined;
   module_folder?: string | undefined;
   uri?: string | undefined;
+  project_id?: string | undefined;
+  created?: string | undefined;
   updated?: string | undefined;
+  author?: PolarionUserSummary | undefined;
+  updated_by?: PolarionUserSummary | undefined;
 }
 
 export interface PaginatedWorkItems {

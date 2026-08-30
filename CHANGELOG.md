@@ -1,5 +1,28 @@
 # 变更记录
 
+## 1.3.0 - 2026-08-30
+
+### 为什么升级
+
+- 实际 SRS 入库任务只能在已知项目和 LiveDoc 位置时读取需求，无法先发现当前账号可读项目、枚举项目文档，也不能把完整 LiveDoc PDF 或既有工作项附件下载为可审计本地产物。
+- 原能力图和 README 仍停留在 27 个工具，没有呈现“跨项目发现—文档筛选—只读导出—隔离证据”的完整链路。
+
+### 改了什么
+
+- 新增 `polarion_list_accessible_projects`：从根项目组递归枚举可读项目，支持活动状态、名称和 ID 包含/排除规则，所有被过滤项目均返回明确原因。
+- 新增 `polarion_list_documents` 和 `polarion_query_documents`：通过项目限定的 `queryModules` 列出或筛选 LiveDoc/Module，返回位置、标题、类型、状态、作者和更新时间。
+- 新增 `polarion_export_document_pdf`：封装 Polarion 原生 `exportDocumentToPDF`，检查 PDF 文件头并返回来源、绝对路径、字节数和 SHA-256。
+- 新增 `polarion_get_attachment`：先核对工作项附件元数据，再通过 `getAttachment` 下载内容，保留工作项、附件和来源 URI 映射。
+- 新增隔离产物层 `src/artifacts.ts`：导出仅允许写入 `POLARION_EXPORT_ROOT` 子目录，拒绝绝对子路径、路径穿越及符号链接/junction 逃逸；采用临时文件与原子硬链接落盘，同名同内容复用，同名异内容拒绝覆盖。
+- MCP 工具由 27 个增加到 32 个；同步更新安全模型、架构、工具参考、覆盖矩阵、README 和能力全景图。
+
+### 测试与现场证据
+
+- 新增项目组/项目解析、Module 查询、PDF/附件 Base64、路径隔离、原子写入、哈希复用和冲突覆盖拒绝的单元与 SOAP 契约测试。
+- 真实 Polarion 强制只读子进程递归发现 56 个项目；BE14 项目列出 10 个 LiveDoc，`title:Software` 查询返回 4 个候选。
+- 最终回归通过目标 Polarion 原生接口导出完整 SWR PDF 12,514,980 字节；只读下载 `SPE-520` 的既有 PNG 附件 402,540 字节；两者均生成 SHA-256，产物位于随机系统临时隔离目录。PDF 由服务器即时生成，不假定不同运行的二进制哈希固定不变。
+- 15 类写操作继续在网络调用前被只读策略拒绝。本版未创建、修改或删除任何 Polarion 工作项、需求、附件、关系或流程记录。
+
 ## 1.2.5 - 2026-08-28
 
 ### 为什么升级

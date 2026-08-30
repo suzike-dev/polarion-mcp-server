@@ -12,6 +12,8 @@ All schemas reject unknown fields. Read tools can use the configured default pro
 
 If both project fields are supplied, their project IDs must match.
 
+二进制导出工具还接受 `output_directory`，它只能是 `POLARION_EXPORT_ROOT` 下的相对目录。默认导出根目录是系统临时目录中的 `polarion-mcp-exports`。同一路径已有相同内容时直接复用；内容不同时拒绝覆盖。
+
 ## 自动路由原则
 
 工具 description 既描述能力，也描述触发场景。Agent 应先根据用户意图区分：连接诊断、已知 ID 读取、条件查询、文档内盘点、流程动作判断、正式流程执行、新建、字段修改、新增评论、评论解决状态、关系角色查询、建立关系、解除关系和永久删除；写操作仍须用户明确提出相应变更并提供精确确认值。
@@ -29,6 +31,36 @@ Additional field: `location` (optional only when the URL or configured default p
 Returns document ID, title, type, status, location, URI, and update timestamp.
 
 触发场景：用户给出 LiveDoc/Module/Wiki 链接或位置，并询问文档本身的标题、状态或位置等元数据；读取文档内需求列表时不要使用此工具。
+
+## `polarion_list_accessible_projects`
+
+递归读取根项目组中的可见项目。支持活动状态、名称和项目 ID 的包含/排除规则以及返回上限。返回发现总数、项目元数据和逐项目跳过原因；不会根据“Demo”“Template”等名称静默过滤。
+
+触发场景：盘点当前账号可读项目，或在跨项目文档查询和批量导出前建立明确范围。
+
+## `polarion_list_documents`
+
+列出目标项目下的 LiveDoc/Module 元数据，返回 ID、标题、类型、状态、位置、项目、作者和更新时间。`limit` 为 1–500。
+
+触发场景：不知道确切文档位置，需要枚举项目中的 LiveDoc 或建立 SRS 候选集。
+
+## `polarion_query_documents`
+
+使用 Polarion Module 查询语法筛选文档，并自动附加经过校验的项目限定。目标安装不接受所有工作项 Lucene 写法，例如 `title:*`；语法错误会作为结构化工具错误返回。
+
+触发场景：按标题、状态、类型或位置进一步缩小 LiveDoc 候选范围。
+
+## `polarion_export_document_pdf`
+
+调用目标 Polarion 的 `exportDocumentToPDF`。可配置纸张、方向、适应页宽、书签和页眉页脚；返回文档来源、隔离文件绝对路径、字节数、SHA-256 和是否复用同内容文件。服务器返回内容必须通过 PDF 文件头检查。
+
+触发场景：将已知 LiveDoc 保存为原生 PDF 证据或离线文档。它不修改 Polarion，但会在隔离导出根目录创建本地文件。
+
+## `polarion_get_attachment`
+
+先读取工作项并确认附件 ID 确实存在，再调用 `getAttachment` 下载内容。返回附件元数据、来源 URI、隔离文件路径、实际字节数、SHA-256 和元数据长度匹配结果。
+
+触发场景：下载既有需求附件、图片、评审证据或测试报告。新增、替换或删除附件仍使用 `polarion_manage_work_item_attachment`。
 
 ## `polarion_list_document_requirements`
 

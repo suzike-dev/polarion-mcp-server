@@ -1,4 +1,6 @@
 import type { PolarionConfig } from "./types.js";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 
 function optionalEnv(name: string): string | undefined {
   const value = process.env[name]?.trim();
@@ -48,6 +50,11 @@ export function loadConfig(): PolarionConfig {
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) {
     throw new Error("POLARION_TIMEOUT_MS must be an integer between 1000 and 120000.");
   }
+  const configuredExportRoot = optionalEnv("POLARION_EXPORT_ROOT");
+  if (configuredExportRoot && !isAbsolute(configuredExportRoot)) {
+    throw new Error("POLARION_EXPORT_ROOT must be an absolute path.");
+  }
+  const exportRoot = resolve(configuredExportRoot ?? join(tmpdir(), "polarion-mcp-exports"));
 
   return {
     baseUrl: normalizeBaseUrl(baseUrl),
@@ -58,6 +65,7 @@ export function loadConfig(): PolarionConfig {
     password: optionalEnv("POLARION_PASSWORD"),
     accessToken: optionalEnv("POLARION_ACCESS_TOKEN"),
     timeoutMs,
+    exportRoot,
     writeEnabled: optionalEnv("POLARION_WRITES_ENABLED") !== "false",
     writeProjectIds: csvEnv("POLARION_WRITE_PROJECT_IDS"),
     writeDocumentLocations: csvEnv("POLARION_WRITE_DOCUMENT_LOCATIONS")

@@ -1,13 +1,13 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.2.5-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.3.0-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
 这是一个面向需求工程、评审治理和模型追踪场景的私有 Polarion Model Context Protocol（MCP）服务器。安装到 Codex、Claude 或其他兼容 MCP 的 Agent Host 后，用户可以直接用自然语言读取、分析和维护 Polarion 项目内容；服务端通过目标 Polarion 自带的 SOAP Web Services 工作，不抓取网页、不读取浏览器 Cookie，也不绕过 Polarion 账号本身的项目权限和审计机制。
 
-在读取与分析方面，它可以读取 LiveDoc 信息和正文、分页列出文档需求、查看单个工作项的字段与关系、按条件查询项目工作项，并获取当前用户、项目成员、允许负责人、评论、审批、附件、字段变更历史、项目基线、可执行工作流动作和追踪关系角色。这些能力可以用于需求盘点、评审准备、变更影响分析、状态核查、追踪缺口检查和审计证据整理。
+在读取与分析方面，它可以从根项目组递归发现当前账号可读项目，按包含/排除规则返回项目和明确的跳过原因；可以枚举或按 Module 查询条件筛选项目中的 LiveDoc，读取文档、需求和工作项详情，并获取当前用户、项目成员、负责人、评论、审批、附件元数据、字段历史、项目基线、工作流动作和追踪角色。对于离线证据，它还可以调用 Polarion 原生 `exportDocumentToPDF` 导出完整 LiveDoc，或用 `getAttachment` 下载既有工作项附件；文件只写入隔离导出根目录，返回绝对路径、字节数和 SHA-256，同名异内容时拒绝覆盖。
 
 在写入与治理方面，它支持在项目级或指定 Polarion LiveDoc 中创建需求、任务等工作项，选择性修改已有工作项的标题、描述、类型和状态，以及在精确确认后删除指定工作项；同时支持新增和解决评论、维护负责人和审批状态、上传更新或删除附件、执行单项或批量工作流，以及建立或解除工作项之间的语义追踪关系。写入是正常业务能力，并非默认关闭；管理员仍可通过只读模式、项目白名单和文档白名单进一步限制部署范围。
 
@@ -21,7 +21,7 @@
 
 ![Polarion MCP 能力全景](docs/images/capability-overview.svg)
 
-上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，27 个工具覆盖需求治理全生命周期，并通过受控 SOAP 写入与 MATLAB/Simulink 外置追踪形成闭环。所有写操作共用同一套确认、范围、漂移预检和独立回读机制。
+上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，32 个工具覆盖项目发现、文档导出、需求治理全生命周期，并通过受控 SOAP 写入与 MATLAB/Simulink 外置追踪形成闭环。只读导出与 Polarion 写操作分开：导出产物受隔离根目录、路径穿越防护、哈希和拒绝冲突覆盖约束；Polarion 写操作继续使用确认、范围、漂移预检和独立回读机制。
 
 高频写入场景中，已经支持在指定 Polarion LiveDoc 内创建需求、任务等工作项，选择性修改已有工作项，以及精确确认后删除。基于需求生成测试用例目前为部分支持：Agent 可以生成标题和描述，并按项目已有类型创建普通 `testcase` 工作项；结构化测试步骤、自定义测试字段及需求到用例的一键追踪尚未实现，不能把通用工作项创建当作完整测试用例自动化。
 
@@ -32,10 +32,12 @@
 | 能力组 | 工具 | 说明 |
 |---|---|---|
 | 连接与上下文 | `polarion_status`、`polarion_get_current_user` | 认证、策略和当前审计身份 |
-| 文档与需求 | `polarion_get_document`、`polarion_list_document_requirements`、`polarion_get_work_item`、`polarion_query_work_items` | LiveDoc、工作项详情和项目查询 |
+| 项目发现 | `polarion_list_accessible_projects` | 递归枚举可读项目，并返回筛选和跳过证据 |
+| 文档与需求 | `polarion_get_document`、`polarion_list_documents`、`polarion_query_documents`、`polarion_list_document_requirements`、`polarion_get_work_item`、`polarion_query_work_items` | LiveDoc 枚举、条件筛选、文档内容和工作项查询 |
+| 只读导出 | `polarion_export_document_pdf`、`polarion_get_attachment` | 原生 PDF 和既有附件下载到隔离目录，返回大小与哈希 |
 | 人员 | `polarion_list_project_users`、`polarion_list_allowed_assignees`、`polarion_manage_work_item_assignee` | 成员检索与负责人维护 |
 | 评审治理 | `polarion_add_work_item_comment`、`polarion_set_comment_resolved`、`polarion_manage_work_item_approval` | 评论和审批闭环 |
-| 证据与审计 | `polarion_manage_work_item_attachment`、`polarion_get_work_item_history`、`polarion_query_baselines` | 附件、字段历史和基线 |
+| 证据与审计 | `polarion_manage_work_item_attachment`、`polarion_get_work_item_history`、`polarion_query_baselines` | 附件维护、字段历史和基线 |
 | 工作流 | `polarion_list_work_item_actions`、`polarion_perform_work_item_action`、`polarion_batch_workflow` | 单项及最多 50 项全量预检后批量流转 |
 | 追踪关系 | `polarion_list_link_roles`、`polarion_add_work_item_link`、`polarion_remove_work_item_link` | 工作项间语义追踪 |
 | Simulink | `polarion_manage_simulink_trace`、`polarion_batch_simulink_trace`、`polarion_sync_simulink_trace` + `matlab/*.m` | 单项/批量/声明式同步、ReqIF、模型实现、测试验证和矩阵 |
@@ -110,6 +112,7 @@ cd polarion-mcp-server
   -BaseUrl "https://polarion.example.com/polarion" `
   -DefaultProject "MY_PROJECT" `
   -DefaultDocumentLocation "Requirements/Software Requirements" `
+  -ExportRoot "$env:LOCALAPPDATA\PolarionMcp\exports" `
   -AuthMode password `
   -Force
 ```
@@ -238,6 +241,7 @@ Windows 推荐使用安全 launcher：
 $env:POLARION_BASE_URL = "https://polarion.example.com/polarion"
 $env:POLARION_PROJECT_ID = "MY_PROJECT"          # 可选
 $env:POLARION_NODE_PATH = (Get-Command node).Source
+$env:POLARION_EXPORT_ROOT = "$env:LOCALAPPDATA\PolarionMcp\exports" # 可选；必须为绝对路径
 .\scripts\start-secure.ps1
 ```
 
@@ -279,7 +283,7 @@ npm run build
 
 ```powershell
 npm test                 # 严格编译 + 单元/契约测试
-npm run smoke            # MCP 协议和 27 个工具清单
+npm run smoke            # MCP 协议和 32 个工具清单
 npm run integration:matlab # 隔离 MATLAB/Simulink/Requirements Toolbox 闭环
 npm audit --omit=dev --registry=https://registry.npmjs.org # 生产依赖漏洞检查
 npm run integration:matlab:matrix                         # R2023b 优先，随后验证 R2025b
