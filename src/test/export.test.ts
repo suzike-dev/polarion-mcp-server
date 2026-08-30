@@ -9,7 +9,7 @@ import type { PolarionDocument, PolarionWorkItem } from "../types.js";
 
 function workItem(): PolarionWorkItem {
   return {
-    id: "REQ-1", title: "温度 < 设定值", description: "如果 A < B，则保持输出。", description_type: "text/html",
+    id: "REQ-1", title: "温度 < 设定值", description: "<p>如果 A &lt; B，则保持输出。</p><script>alert('x')</script>", description_type: "text/html",
     status: "released", outline_number: "1.1", uri: "subterra:wi:req-1",
     assignees: [], comments: [], approvals: [], hyperlinks: [], linked_work_items: [], custom_fields: [],
     attachments: [{ id: "att-1", file_name: "evidence.png", length: 123 }]
@@ -18,7 +18,7 @@ function workItem(): PolarionWorkItem {
 
 const document: PolarionDocument = {
   id: "SWR", title: "软件需求 <SWR>", module_location: "Design/SWR", uri: "subterra:module:swr",
-  home_page_content: "首页 <内容>", home_page_content_type: "text/html"
+  home_page_content: "<p>首页 <strong>内容</strong></p>", home_page_content_type: "text/html"
 };
 
 test("document snapshot is deterministic and inventories work items and attachments", () => {
@@ -29,13 +29,14 @@ test("document snapshot is deterministic and inventories work items and attachme
   assert.equal(first.source.document_uri, "subterra:module:swr");
 });
 
-test("offline HTML escapes Polarion content and carries a restrictive CSP", () => {
+test("offline HTML preserves sanitized rich text and carries a restrictive CSP", () => {
   const snapshot = makeDocumentSnapshot({ projectId: "P1", documentLocation: "Design/SWR", document, workItems: [workItem()] });
   const html = renderSnapshotHtml(snapshot);
   assert.match(html, /Content-Security-Policy/);
   assert.match(html, /软件需求 &lt;SWR&gt;/);
-  assert.match(html, /首页 &lt;内容&gt;/);
-  assert.doesNotMatch(html, /<SWR>|<内容>/);
+  assert.match(html, /<p>首页 <strong>内容<\/strong><\/p>/);
+  assert.match(html, /<p>如果 A &lt; B，则保持输出。<\/p>/);
+  assert.doesNotMatch(html, /<script|alert\(/);
 });
 
 test("batch plan is stable across input order and rejects duplicate documents", () => {
@@ -52,6 +53,14 @@ test("batch plan is stable across input order and rejects duplicate documents", 
   assert.notEqual(left.digest, createBatchPlan({ formats: ["html", "json"], includeAttachments: false, limits, execution: { ...execution, continue_on_error: false }, documents: [
     { project_id: "P1", document_location: "A" }, { project_id: "P2", document_location: "B" }
   ] }).digest);
+  const genericMarkdown = createBatchPlan({ formats: ["markdown"], markdownProfile: "generic", includeAttachments: false, limits, execution, documents: [
+    { project_id: "P1", document_location: "A" }
+  ] });
+  const obsidianMarkdown = createBatchPlan({ formats: ["markdown"], markdownProfile: "obsidian_swrs_wiki", includeAttachments: false, limits, execution, documents: [
+    { project_id: "P1", document_location: "A" }
+  ] });
+  assert.notEqual(genericMarkdown.digest, obsidianMarkdown.digest);
+  assert.equal(genericMarkdown.plan.markdown_profile, "generic");
   assert.throws(() => createBatchPlan({ formats: ["json"], includeAttachments: false, limits, execution, documents: [
     { project_id: "P1", document_location: "A" }, { project_id: "P1", document_location: "A" }
   ] }), /重复文档/);

@@ -3,7 +3,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import * as z from "zod/v4";
-import { loadLatestBatchManifest, writeBatchManifestCheckpoint, writeExportArtifact } from "./artifacts.js";
+import { loadLatestBatchManifest, readExportArtifact, writeBatchManifestCheckpoint, writeExportArtifact } from "./artifacts.js";
 import { loadConfig } from "./config.js";
 import {
   requireWriteConfirmation,
@@ -21,9 +21,12 @@ import {
   workflowActionsMarkdown
 } from "./format.js";
 import { PolarionSoapClient } from "./soap.js";
-import type { PaginatedWorkItems, ResponseFormat } from "./types.js";
+import type { PaginatedWorkItems, PolarionExportArtifact, ResponseFormat } from "./types.js";
 import { classifyExportError, createBatchManifest, createBatchPlan, makeDocumentSnapshot, renderSnapshotHtml, stableJson } from "./export.js";
 import type { BatchManifest, SnapshotFormat } from "./export.js";
+import { buildEvidenceReport, renderEvidenceMarkdown } from "./evidence.js";
+import { renderDocumentMarkdown, validateMarkdown } from "./markdown.js";
+import type { MarkdownAsset, MarkdownProfile } from "./markdown.js";
 import { createSrsCandidate, DEFAULT_SRS_KEYWORDS, DEFAULT_STAGE_ORDER, detectStage, extractVersion, selectLatestSrs } from "./selection.js";
 import type { SrsCandidate } from "./selection.js";
 import { isSafeManagedTracePrefix, isSafeTraceUrl, normalizeTraceEntries, reconcileTraceEntries, traceBatchDigest, traceSyncDigest, urlMatchesManagedTracePrefix } from "./trace.js";
@@ -145,6 +148,16 @@ function defaultExportName(value: string | undefined, extension: string): string
   const normalizedExtension = extension.replace(/^\./, "");
   if (!normalizedExtension || stem.toLocaleLowerCase().endsWith(`.${normalizedExtension.toLocaleLowerCase()}`)) return stem;
   return `${stem}.${normalizedExtension}`;
+}
+
+function inferMimeType(fileName: string): string {
+  const extension = fileName.split(".").at(-1)?.toLowerCase();
+  return ({
+    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", svg: "image/svg+xml", webp: "image/webp", bmp: "image/bmp",
+    pdf: "application/pdf", json: "application/json", txt: "text/plain", csv: "text/csv", html: "text/html", htm: "text/html",
+    doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    xls: "application/vnd.ms-excel", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  } as Record<string, string>)[extension ?? ""] ?? "application/octet-stream";
 }
 
 function errorResult(operation: string, error: unknown): { content: [{ type: "text"; text: string }]; isError: true } {
@@ -614,6 +627,7 @@ export function createServer(): McpServer {
     maxWorkItems: number;
     maxAttachments: number;
     maxAttachmentBytes: number;
+    markdownProfile?: MarkdownProfile | undefined;
   }) => {
     const result = await client.getDocumentWorkItems(input.projectId, input.documentLocation, documentSnapshotFields);
     if (result.items.length > input.maxWorkItems) {
@@ -636,15 +650,6 @@ export function createServer(): McpServer {
         sourceUri: result.document.uri
       }));
     }
-    if (input.formats.includes("html")) {
-      artifacts.push(await writeExportArtifact({
-        exportRoot: config.exportRoot!,
-        outputDirectory: input.outputDirectory,
-        fileName: defaultExportName(stem, "html"),
-        data: Buffer.from(renderSnapshotHtml(snapshot), "utf8"),
-        sourceUri: result.document.uri
-      }));
-    }
     if (input.formats.includes("pdf")) {
       if (!result.document.uri) throw new Error(`文档 '${input.documentLocation}' 未返回 URI，无法导出 PDF。`);
       const pdf = await client.exportDocumentToPdf(result.document.uri, {
@@ -660,7 +665,7 @@ export function createServer(): McpServer {
       }));
     }
 
-    const attachmentArtifacts = [];
+    const attachmentArtifacts: Array<PolarionExportArtifact & MarkdownAsset> = [];
     const skippedAttachments: Array<{ work_item_id?: string | undefined; attachment_id?: string | undefined; reason: string }> = [];
     let attachmentBytes = 0;
     if (input.includeAttachments) {
@@ -683,15 +688,63 @@ export function createServer(): McpServer {
           }
           attachmentBytes += content.byteLength;
           const attachmentStem = `${defaultExportName(attachment.id, "")}-${defaultExportName(attachment.file_name ?? attachment.title ?? "attachment", attachment.file_name ? "" : "bin")}`;
-          attachmentArtifacts.push(await writeExportArtifact({
+          const attachmentFileName = defaultExportName(attachmentStem, "");
+          const relativePath = `assets/${defaultExportName(item.id, "")}/${attachmentFileName}`;
+          const artifact = await writeExportArtifact({
             exportRoot: config.exportRoot!,
             outputDirectory: `${input.outputDirectory?.replace(/[\\/]+$/g, "") || "."}/assets/${defaultExportName(item.id, "")}`,
-            fileName: defaultExportName(attachmentStem, ""),
+            fileName: attachmentFileName,
             data: content,
             sourceUri: attachment.uri ?? item.uri
+          });
+          attachmentArtifacts.push(Object.assign(artifact, {
+            work_item_id: item.id,
+            attachment_id: attachment.id,
+            original_file_name: attachment.file_name ?? attachment.title ?? attachment.id,
+            mime_type: inferMimeType(attachment.file_name ?? attachment.title ?? attachment.id),
+            relative_path: relativePath
           }));
         }
       }
+    }
+    let assetManifestArtifact;
+    if (input.includeAttachments) {
+      assetManifestArtifact = await writeExportArtifact({
+        exportRoot: config.exportRoot!,
+        outputDirectory: input.outputDirectory,
+        fileName: defaultExportName(`${stem}-assets-manifest`, "json"),
+        data: Buffer.from(stableJson({ schema_version: "1.0", source: snapshot.source, count: attachmentArtifacts.length, assets: attachmentArtifacts }), "utf8"),
+        sourceUri: result.document.uri
+      });
+      artifacts.push(assetManifestArtifact);
+    }
+    if (input.formats.includes("html")) {
+      artifacts.push(await writeExportArtifact({
+        exportRoot: config.exportRoot!,
+        outputDirectory: input.outputDirectory,
+        fileName: defaultExportName(stem, "html"),
+        data: Buffer.from(renderSnapshotHtml(snapshot, attachmentArtifacts), "utf8"),
+        sourceUri: result.document.uri
+      }));
+    }
+    let markdownQuality;
+    if (input.formats.includes("markdown")) {
+      const markdown = renderDocumentMarkdown(snapshot, {
+        profile: input.markdownProfile ?? "obsidian_swrs_wiki",
+        assets: attachmentArtifacts
+      });
+      markdownQuality = validateMarkdown(markdown, {
+        expectedWorkItemIds: snapshot.work_items.map((item) => item.id).filter((id): id is string => Boolean(id)),
+        availableAssetPaths: attachmentArtifacts.map((artifact) => artifact.relative_path),
+        requireFrontmatter: true
+      });
+      artifacts.push(await writeExportArtifact({
+        exportRoot: config.exportRoot!,
+        outputDirectory: input.outputDirectory,
+        fileName: defaultExportName(stem, "md"),
+        data: Buffer.from(markdown, "utf8"),
+        sourceUri: result.document.uri
+      }));
     }
     return {
       project_id: input.projectId,
@@ -700,9 +753,64 @@ export function createServer(): McpServer {
       counts: snapshot.counts,
       artifacts,
       attachment_artifacts: attachmentArtifacts,
+      asset_manifest_artifact: assetManifestArtifact,
       attachment_bytes: attachmentBytes,
-      skipped_attachments: skippedAttachments
+      skipped_attachments: skippedAttachments,
+      markdown_quality: markdownQuality
     };
+  };
+
+  const generateEvidenceArtifacts = async (input: {
+    artifactPaths: string[];
+    outputDirectory?: string | undefined;
+    fileStem?: string | undefined;
+    projectId?: string | undefined;
+    documentLocation?: string | undefined;
+    quality?: ReturnType<typeof validateMarkdown> | undefined;
+  }) => {
+    const sourceArtifacts = [];
+    for (const path of [...new Set(input.artifactPaths)].sort()) {
+      const artifact = await readExportArtifact(config.exportRoot!, path, 1_000_000_000);
+      sourceArtifacts.push({ path: artifact.path, bytes: artifact.data, updated_at: artifact.updated_at });
+    }
+    let quality = input.quality;
+    if (!quality) {
+      let markdownText: string | undefined;
+      let expectedIds: string[] = [];
+      let availableAssets: string[] = [];
+      for (const artifact of sourceArtifacts) {
+        if (/\.md$/i.test(artifact.path) && !/evidence-report\.md$/i.test(artifact.path)) markdownText ??= Buffer.from(artifact.bytes).toString("utf8");
+        if (!/\.json$/i.test(artifact.path)) continue;
+        try {
+          const parsed: unknown = JSON.parse(Buffer.from(artifact.bytes).toString("utf8"));
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+          const record = parsed as { work_items?: unknown; assets?: unknown };
+          if (Array.isArray(record.work_items)) expectedIds = record.work_items.map((item) => item && typeof item === "object" ? (item as { id?: unknown }).id : undefined).filter((id): id is string => typeof id === "string");
+          if (Array.isArray(record.assets)) availableAssets = record.assets.map((asset) => asset && typeof asset === "object" ? (asset as { relative_path?: unknown }).relative_path : undefined).filter((path): path is string => typeof path === "string");
+        } catch {}
+      }
+      if (markdownText) quality = validateMarkdown(markdownText, { expectedWorkItemIds: expectedIds, availableAssetPaths: availableAssets, requireFrontmatter: true });
+    }
+    const generatedAt = sourceArtifacts.map((artifact) => artifact.updated_at).sort().at(-1) ?? "1970-01-01T00:00:00.000Z";
+    const report = buildEvidenceReport({
+      artifacts: sourceArtifacts,
+      generatedAt,
+      projectId: input.projectId,
+      documentLocation: input.documentLocation,
+      quality
+    });
+    const stem = defaultExportName(input.fileStem ?? "polarion-evidence-report", "");
+    const reportArtifacts = [
+      await writeExportArtifact({
+        exportRoot: config.exportRoot!, outputDirectory: input.outputDirectory,
+        fileName: defaultExportName(stem, "json"), data: Buffer.from(stableJson(report), "utf8")
+      }),
+      await writeExportArtifact({
+        exportRoot: config.exportRoot!, outputDirectory: input.outputDirectory,
+        fileName: defaultExportName(stem, "md"), data: Buffer.from(renderEvidenceMarkdown(report), "utf8")
+      })
+    ];
+    return { report, report_artifacts: reportArtifacts };
   };
 
   server.registerTool(
@@ -772,6 +880,205 @@ export function createServer(): McpServer {
   );
 
   server.registerTool(
+    "polarion_export_document",
+    {
+      title: "统一导出 Polarion 文档",
+      description:
+        "当用户要把一个已知 LiveDoc 一次性导出为 PDF、JSON、保真离线 HTML、Markdown、附件资源及质量证据报告时使用；只读取 Polarion，所有文件进入隔离导出根目录。",
+      inputSchema: z.object({
+        location: z.string().min(1).max(500).optional(),
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        output_directory: z.string().min(1).max(500).optional().describe("POLARION_EXPORT_ROOT 下的相对目录。"),
+        formats: z.array(z.enum(["json", "html", "markdown", "pdf"])).min(1).max(4).default(["json", "html", "markdown", "pdf"]),
+        output_profile: z.enum(["generic", "obsidian_swrs_wiki"]).default("obsidian_swrs_wiki"),
+        include_attachments: z.boolean().default(true),
+        generate_evidence_report: z.boolean().default(true),
+        max_work_items: z.number().int().min(1).max(5000).default(2000),
+        max_attachments: z.number().int().min(0).max(2000).default(500),
+        max_attachment_bytes: z.number().int().min(0).max(1_000_000_000).default(250_000_000),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: localArtifactAnnotations
+    },
+    async ({ location, project_id, polarion_url, output_directory, formats, output_profile, include_attachments, generate_evidence_report, max_work_items, max_attachments, max_attachment_bytes, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const documentLocation = resolveDocumentLocation(config, context, location);
+        const data = await exportDocumentSnapshot({
+          projectId: context.projectId, documentLocation, outputDirectory: output_directory,
+          formats: formats as SnapshotFormat[], includeAttachments: include_attachments,
+          maxWorkItems: max_work_items, maxAttachments: max_attachments, maxAttachmentBytes: max_attachment_bytes,
+          markdownProfile: output_profile
+        });
+        let evidence;
+        if (generate_evidence_report) {
+          evidence = await generateEvidenceArtifacts({
+            artifactPaths: [...data.artifacts, ...data.attachment_artifacts].map((artifact) => artifact.path),
+            outputDirectory: output_directory,
+            fileStem: `${data.document.title ?? "polarion-document"}-evidence-report`,
+            projectId: context.projectId,
+            documentLocation,
+            quality: data.markdown_quality
+          });
+        }
+        const result = { ...data, output_profile, evidence };
+        const markdown = `统一导出完成。\n\n- 主产物：${data.artifacts.length}\n- 附件资源：${data.attachment_artifacts.length}\n- 工作项：${data.counts.work_items}\n- Markdown 质量：${data.markdown_quality?.passed ?? "未生成"}\n- 证据报告：${evidence?.report_artifacts.map((artifact) => artifact.path).join("、") ?? "未生成"}`;
+        return { content: [{ type: "text", text: textResult(result, markdown, response_format as ResponseFormat) }], structuredContent: result };
+      } catch (error: unknown) {
+        return errorResult("统一文档导出", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_export_document_markdown",
+    {
+      title: "导出 Polarion 文档 Markdown",
+      description:
+        "当用户要把一个已知 LiveDoc 转成结构化 Markdown 或 Obsidian SWRS 页面，并保留需求 ID、章节层级、表格、图片、附件和来源证据时使用；只读取 Polarion。",
+      inputSchema: z.object({
+        location: z.string().min(1).max(500).optional(),
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        output_directory: z.string().min(1).max(500).optional(),
+        output_profile: z.enum(["generic", "obsidian_swrs_wiki"]).default("obsidian_swrs_wiki"),
+        include_attachments: z.boolean().default(true),
+        max_work_items: z.number().int().min(1).max(5000).default(2000),
+        max_attachments: z.number().int().min(0).max(2000).default(500),
+        max_attachment_bytes: z.number().int().min(0).max(1_000_000_000).default(250_000_000),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: localArtifactAnnotations
+    },
+    async ({ location, project_id, polarion_url, output_directory, output_profile, include_attachments, max_work_items, max_attachments, max_attachment_bytes, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const documentLocation = resolveDocumentLocation(config, context, location);
+        const data = await exportDocumentSnapshot({
+          projectId: context.projectId, documentLocation, outputDirectory: output_directory,
+          formats: ["markdown"], includeAttachments: include_attachments,
+          maxWorkItems: max_work_items, maxAttachments: max_attachments, maxAttachmentBytes: max_attachment_bytes,
+          markdownProfile: output_profile
+        });
+        const result = { ...data, output_profile };
+        const markdown = `Markdown 导出完成：${data.artifacts.map((artifact) => artifact.path).join("、")}\n\n- 质量通过：${data.markdown_quality?.passed}\n- 工作项覆盖率：${data.markdown_quality?.work_item_coverage}\n- 缺失图片：${data.markdown_quality?.broken_image_references.length}`;
+        return { content: [{ type: "text", text: textResult(result, markdown, response_format as ResponseFormat) }], structuredContent: result };
+      } catch (error: unknown) {
+        return errorResult("Markdown 文档导出", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_export_document_assets",
+    {
+      title: "导出 Polarion 文档附件资源",
+      description:
+        "当用户要批量下载一个 LiveDoc 中的全部图片和附件，并保留工作项、附件 ID、原文件名、来源 URI、相对路径、字节数和 SHA-256 映射时使用；只读取 Polarion。",
+      inputSchema: z.object({
+        location: z.string().min(1).max(500).optional(),
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        output_directory: z.string().min(1).max(500).optional(),
+        max_work_items: z.number().int().min(1).max(5000).default(2000),
+        max_attachments: z.number().int().min(0).max(2000).default(500),
+        max_attachment_bytes: z.number().int().min(0).max(1_000_000_000).default(250_000_000),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: localArtifactAnnotations
+    },
+    async ({ location, project_id, polarion_url, output_directory, max_work_items, max_attachments, max_attachment_bytes, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const documentLocation = resolveDocumentLocation(config, context, location);
+        const data = await exportDocumentSnapshot({
+          projectId: context.projectId, documentLocation, outputDirectory: output_directory,
+          formats: [], includeAttachments: true, maxWorkItems: max_work_items,
+          maxAttachments: max_attachments, maxAttachmentBytes: max_attachment_bytes
+        });
+        const markdown = `附件资源导出完成。\n\n- 附件清单：${data.counts.attachments}\n- 已下载：${data.attachment_artifacts.length}\n- 总字节数：${data.attachment_bytes}\n- 映射清单：${data.asset_manifest_artifact?.path}`;
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("文档附件资源导出", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_validate_markdown_export",
+    {
+      title: "校验 Polarion Markdown 导出质量",
+      description:
+        "当用户已有隔离目录中的 Markdown 导出物，并要检查 frontmatter、章节层级、需求覆盖率、重复 ID、表格列数、缺图、空章节和超长行时使用；只读取本地产物。",
+      inputSchema: z.object({
+        markdown_path: z.string().min(1).max(2000),
+        snapshot_json_path: z.string().min(1).max(2000).optional(),
+        asset_manifest_path: z.string().min(1).max(2000).optional(),
+        available_asset_paths: z.array(z.string().min(1).max(2000)).max(5000).default([]),
+        require_frontmatter: z.boolean().default(true),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ markdown_path, snapshot_json_path, asset_manifest_path, available_asset_paths, require_frontmatter, response_format }) => {
+      try {
+        const markdownArtifact = await readExportArtifact(config.exportRoot!, markdown_path, 100_000_000);
+        let expectedIds: string[] = [];
+        if (snapshot_json_path) {
+          const snapshotArtifact = await readExportArtifact(config.exportRoot!, snapshot_json_path, 500_000_000);
+          const parsed: unknown = JSON.parse(snapshotArtifact.data.toString("utf8"));
+          if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { work_items?: unknown }).work_items)) throw new Error("snapshot_json_path 不是有效的文档快照。 ");
+          expectedIds = (parsed as { work_items: Array<{ id?: unknown }> }).work_items.map((item) => item.id).filter((id): id is string => typeof id === "string");
+        }
+        if (asset_manifest_path) {
+          const assetManifest = await readExportArtifact(config.exportRoot!, asset_manifest_path, 100_000_000);
+          const parsed: unknown = JSON.parse(assetManifest.data.toString("utf8"));
+          if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { assets?: unknown }).assets)) throw new Error("asset_manifest_path 不是有效的附件映射清单。");
+          available_asset_paths = [...available_asset_paths, ...(parsed as { assets: Array<{ relative_path?: unknown }> }).assets.map((asset) => asset.relative_path).filter((path): path is string => typeof path === "string")];
+        }
+        const quality = validateMarkdown(markdownArtifact.data.toString("utf8"), {
+          expectedWorkItemIds: expectedIds,
+          availableAssetPaths: available_asset_paths,
+          requireFrontmatter: require_frontmatter
+        });
+        const data = { markdown_path: markdownArtifact.path, snapshot_json_path, asset_manifest_path, quality };
+        const markdown = `Markdown 质量校验${quality.passed ? "通过" : "未通过"}。\n\n- 得分：${quality.score}\n- 工作项覆盖率：${quality.work_item_coverage}\n- 表格错列：${quality.inconsistent_table_rows}\n- 缺失图片：${quality.broken_image_references.length}\n- 告警：${quality.warnings.join("、") || "无"}`;
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("Markdown 导出质量校验", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_generate_evidence_report",
+    {
+      title: "生成 Polarion 导出证据报告",
+      description:
+        "当用户要对隔离导出目录中的 PDF、JSON、HTML、Markdown 和附件形成文件清单、格式校验、字节数、SHA-256、覆盖率及缺图汇总时使用；不访问或修改 Polarion。",
+      inputSchema: z.object({
+        artifact_paths: z.array(z.string().min(1).max(2000)).min(1).max(5000),
+        output_directory: z.string().min(1).max(500).optional(),
+        file_stem: z.string().min(1).max(180).default("polarion-evidence-report"),
+        project_id: projectIdSchema,
+        document_location: z.string().min(1).max(500).optional(),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: localArtifactAnnotations
+    },
+    async ({ artifact_paths, output_directory, file_stem, project_id, document_location, response_format }) => {
+      try {
+        const data = await generateEvidenceArtifacts({ artifactPaths: artifact_paths, outputDirectory: output_directory, fileStem: file_stem, projectId: project_id, documentLocation: document_location });
+        const markdown = `证据报告生成完成。\n\n- 产物：${data.report.counts.artifacts}\n- 有效：${data.report.counts.valid_artifacts}\n- 无效：${data.report.counts.invalid_artifacts}\n- 报告：${data.report_artifacts.map((artifact) => artifact.path).join("、")}`;
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("导出证据报告生成", error);
+      }
+    }
+  );
+
+  server.registerTool(
     "polarion_export_documents_batch",
     {
       title: "批量导出 Polarion 文档",
@@ -782,7 +1089,8 @@ export function createServer(): McpServer {
           project_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/),
           document_location: z.string().min(1).max(500)
         }).strict()).min(1).max(50),
-        formats: z.array(z.enum(["json", "html", "pdf"])).min(1).max(3).default(["json", "html"]),
+        formats: z.array(z.enum(["json", "html", "markdown", "pdf"])).min(1).max(4).default(["json", "html", "markdown"]),
+        markdown_profile: z.enum(["generic", "obsidian_swrs_wiki"]).default("obsidian_swrs_wiki"),
         include_attachments: z.boolean().default(false),
         max_documents: z.number().int().min(1).max(50).default(20),
         max_work_items_per_document: z.number().int().min(1).max(5000).default(2000),
@@ -799,11 +1107,12 @@ export function createServer(): McpServer {
       }).strict(),
       annotations: localArtifactAnnotations
     },
-    async ({ documents, formats, include_attachments, max_documents, max_work_items_per_document, max_total_work_items, max_attachments, max_attachment_bytes, max_retries, throttle_ms, continue_on_error, execute, expected_digest, run_id, response_format }) => {
+    async ({ documents, formats, markdown_profile, include_attachments, max_documents, max_work_items_per_document, max_total_work_items, max_attachments, max_attachment_bytes, max_retries, throttle_ms, continue_on_error, execute, expected_digest, run_id, response_format }) => {
       try {
         const { plan, digest } = createBatchPlan({
           documents,
           formats: formats as SnapshotFormat[],
+          markdownProfile: markdown_profile,
           includeAttachments: include_attachments,
           limits: { max_documents, max_work_items_per_document, max_total_work_items, max_attachments, max_attachment_bytes },
           execution: { max_retries, throttle_ms, continue_on_error }
@@ -855,13 +1164,22 @@ export function createServer(): McpServer {
                 includeAttachments: include_attachments,
                 maxWorkItems: Math.min(max_work_items_per_document, remainingWorkItems),
                 maxAttachments: Math.max(0, remainingAttachments),
-                maxAttachmentBytes: Math.max(0, remainingAttachmentBytes)
+                maxAttachmentBytes: Math.max(0, remainingAttachmentBytes),
+                markdownProfile: markdown_profile
+              });
+              const evidence = await generateEvidenceArtifacts({
+                artifactPaths: [...result.artifacts, ...result.attachment_artifacts].map((artifact) => artifact.path),
+                outputDirectory: `${run_id}/${planItem.output_directory}`,
+                fileStem: `${result.document.title ?? "polarion-document"}-evidence-report`,
+                projectId: planItem.project_id,
+                documentLocation: planItem.document_location,
+                quality: result.markdown_quality
               });
               entry.status = "completed";
               entry.work_item_count = result.counts.work_items;
               entry.attachment_count = result.counts.attachments;
               entry.downloaded_attachment_count = result.attachment_artifacts.length;
-              entry.artifacts = [{ artifacts: result.artifacts, attachment_artifacts: result.attachment_artifacts, attachment_bytes: result.attachment_bytes, skipped_attachments: result.skipped_attachments }];
+              entry.artifacts = [{ artifacts: result.artifacts, attachment_artifacts: result.attachment_artifacts, attachment_bytes: result.attachment_bytes, skipped_attachments: result.skipped_attachments, evidence }];
               entry.error_code = undefined;
               entry.error_message = undefined;
               totalWorkItems += result.counts.work_items;

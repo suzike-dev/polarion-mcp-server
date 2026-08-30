@@ -14,6 +14,11 @@
 | `polarion_query_documents` | Yes | Yes | `title:Software` 在 BE14 项目返回 4 个候选；无效语法结构化报错 | Complete |
 | `polarion_export_document_pdf` | Yes | Yes | 最终回归完整 SWR 原生 PDF 导出 12,514,980 字节并生成 SHA-256 | Complete |
 | `polarion_export_document_snapshot` | Yes | Yes | BE14 SWR 导出 435 个工作项的 JSON/HTML；识别并隔离下载 119 个附件，共 27,906,089 字节 | Complete |
+| `polarion_export_document` | Yes | Yes | BE14 SWR 统一导出 JSON/HTML/Markdown 和 119 个附件；4 个主产物、119 个资源均进入隔离目录 | Complete |
+| `polarion_export_document_markdown` | Yes | Yes | 435 个工作项覆盖率 100%，标题跳级 0，311 张逻辑表格，缺图 0 | Complete |
+| `polarion_export_document_assets` | Yes | Yes | 119 个附件均生成工作项/附件 ID、来源、相对路径、字节数和 SHA-256 映射 | Complete |
+| `polarion_validate_markdown_export` | Yes | Yes | 独立读取 Markdown、JSON 快照与附件映射，质量门禁通过 | Complete |
+| `polarion_generate_evidence_report` | Yes | Yes | 123 个主产物/附件格式与哈希校验全部有效，工作项覆盖率 1 | Complete |
 | `polarion_export_documents_batch` | Yes | Yes | dry-run 摘要绑定后执行单文档批量导出，稳定 manifest 完成并通过同 run_id 复用/续跑验证 | Complete |
 | `polarion_get_attachment` | Yes | Yes | 只读下载 `SPE-520` 既有 PNG 附件 402,540 字节并生成 SHA-256 | Complete |
 | `polarion_get_document` | Yes | Yes | LiveDoc metadata verified | Complete |

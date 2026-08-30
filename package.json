@@ -1,6 +1,6 @@
 {
   "name": "polarion-mcp-server",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "description": "A guarded Model Context Protocol server for Polarion SOAP Web Services",
@@ -58,11 +58,15 @@
   "dependencies": {
     "@modelcontextprotocol/server": "2.0.0",
     "fast-xml-parser": "5.11.0",
+    "sanitize-html": "2.17.5",
+    "turndown": "7.2.4",
     "zod": "4.4.3"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.0.0",
     "@types/node": "24.10.1",
+    "@types/sanitize-html": "2.11.0",
+    "@types/turndown": "5.0.6",
     "typescript": "5.9.3"
   }
 }

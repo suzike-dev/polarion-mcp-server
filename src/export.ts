@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import type { PolarionDocument, PolarionWorkItem } from "./types.js";
+import { sanitizePolarionHtml } from "./markdown.js";
+import type { MarkdownAsset } from "./markdown.js";
 
-export type SnapshotFormat = "json" | "html" | "pdf";
+export type SnapshotFormat = "json" | "html" | "markdown" | "pdf";
 
 export interface DocumentSnapshot {
   schema_version: "1.0";
@@ -28,6 +30,7 @@ export interface BatchPlanItem {
 export interface BatchPlan {
   schema_version: "1.0";
   formats: SnapshotFormat[];
+  markdown_profile?: "generic" | "obsidian_swrs_wiki" | undefined;
   include_attachments: boolean;
   limits: {
     max_documents: number;
@@ -125,15 +128,16 @@ function escapeHtml(value: unknown): string {
     .replaceAll("'", "&#39;");
 }
 
-export function renderSnapshotHtml(snapshot: DocumentSnapshot): string {
+export function renderSnapshotHtml(snapshot: DocumentSnapshot, assets: MarkdownAsset[] = []): string {
   const rows = snapshot.work_items.map((item) => {
     const id = escapeHtml(item.id ?? "");
     const title = escapeHtml(item.title ?? "");
-    const description = escapeHtml(item.description ?? "");
+    const description = sanitizePolarionHtml(item.description ?? "", assets.filter((asset) => asset.work_item_id === item.id));
     const metadata = [item.type, item.status, item.outline_number].filter(Boolean).map(escapeHtml).join(" · ");
-    return `<article id="${id}"><h2>${id} ${title}</h2><p class="meta">${metadata}</p><pre>${description}</pre></article>`;
+    return `<article id="${id}"><h2>${id} ${title}</h2><p class="meta">${metadata}</p><section class="rich">${description || "<p><em>无正文</em></p>"}</section></article>`;
   }).join("\n");
-  return `<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><title>${escapeHtml(snapshot.document.title ?? snapshot.source.document_location)}</title><style>body{font-family:system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#172033}h1{border-bottom:2px solid #2b6cb0;padding-bottom:.5rem}article{margin:2rem 0;padding:1rem;border:1px solid #d8dee9;border-radius:8px}.meta{color:#586174}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;background:#f7f9fc;padding:1rem;border-radius:6px}</style></head><body><h1>${escapeHtml(snapshot.document.title ?? snapshot.source.document_location)}</h1><p>项目：${escapeHtml(snapshot.source.project_id)} · 文档：${escapeHtml(snapshot.source.document_location)} · 工作项：${snapshot.counts.work_items} · 附件：${snapshot.counts.attachments}</p>${snapshot.document.home_page_content ? `<section><h2>文档首页内容</h2><pre>${escapeHtml(snapshot.document.home_page_content)}</pre></section>` : ""}${rows}</body></html>\n`;
+  const homePage = snapshot.document.home_page_content ? sanitizePolarionHtml(snapshot.document.home_page_content, assets) : "";
+  return `<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"><title>${escapeHtml(snapshot.document.title ?? snapshot.source.document_location)}</title><style>body{font-family:system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#172033}h1{border-bottom:2px solid #2b6cb0;padding-bottom:.5rem}article{margin:2rem 0;padding:1rem;border:1px solid #d8dee9;border-radius:8px}.meta{color:#586174}.rich{overflow-wrap:anywhere}.rich table{border-collapse:collapse;max-width:100%;display:block;overflow:auto}.rich th,.rich td{border:1px solid #aeb7c5;padding:.35rem .55rem}.rich img{max-width:100%;height:auto}.rich pre{white-space:pre-wrap;background:#f7f9fc;padding:1rem;border-radius:6px}</style></head><body><h1>${escapeHtml(snapshot.document.title ?? snapshot.source.document_location)}</h1><p>项目：${escapeHtml(snapshot.source.project_id)} · 文档：${escapeHtml(snapshot.source.document_location)} · 工作项：${snapshot.counts.work_items} · 附件：${snapshot.counts.attachments}</p>${homePage ? `<section><h2>文档首页内容</h2><div class="rich">${homePage}</div></section>` : ""}${rows}</body></html>\n`;
 }
 
 function safeSegment(value: string): string {
@@ -144,6 +148,7 @@ export function createBatchPlan(input: {
   documents: Array<{ project_id: string; document_location: string }>;
   formats: SnapshotFormat[];
   includeAttachments: boolean;
+  markdownProfile?: "generic" | "obsidian_swrs_wiki" | undefined;
   limits: BatchPlan["limits"];
   execution: BatchPlan["execution"];
 }): { plan: BatchPlan; digest: string } {
@@ -169,6 +174,7 @@ export function createBatchPlan(input: {
   const plan: BatchPlan = {
     schema_version: "1.0",
     formats: [...new Set(input.formats)].sort(),
+    ...(input.formats.includes("markdown") ? { markdown_profile: input.markdownProfile ?? "obsidian_swrs_wiki" } : {}),
     include_attachments: input.includeAttachments,
     limits: input.limits,
     execution: input.execution,

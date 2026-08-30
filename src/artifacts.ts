@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { link, mkdir, readFile, readdir, realpath, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, readdir, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 import type { PolarionExportArtifact } from "./types.js";
 import type { BatchManifest } from "./export.js";
@@ -95,6 +95,18 @@ export async function writeExportArtifact(input: {
     reused: false,
     ...(input.sourceUri ? { source_uri: input.sourceUri } : {})
   };
+}
+
+export async function readExportArtifact(exportRoot: string, artifactPath: string, maxBytes = 100_000_000): Promise<{ path: string; data: Buffer; updated_at: string }> {
+  const root = await realpath(resolve(exportRoot));
+  const candidate = isAbsolute(artifactPath) ? resolve(artifactPath) : resolve(root, artifactPath);
+  if (!inside(root, candidate)) throw new Error("只能读取隔离导出根目录中的产物。");
+  const actual = await realpath(candidate);
+  if (!inside(root, actual)) throw new Error("导出产物通过符号链接离开了隔离导出根目录。");
+  const metadata = await stat(actual);
+  if (!metadata.isFile()) throw new Error("目标导出产物不是普通文件。");
+  if (metadata.size > maxBytes) throw new Error(`导出产物 ${metadata.size} 字节超过读取上限 ${maxBytes} 字节。`);
+  return { path: actual, data: await readFile(actual), updated_at: metadata.mtime.toISOString() };
 }
 
 export async function loadLatestBatchManifest(exportRoot: string, runId: string): Promise<BatchManifest | undefined> {

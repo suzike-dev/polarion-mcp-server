@@ -88,11 +88,41 @@ Returns document ID, title, type, status, location, URI, and update timestamp.
 
 触发场景：需要可机读的完整需求快照、离线审查页面、附件资源包，或要为后续需求分析和测试生成固定输入时使用。它不修改 Polarion，但会创建本地隔离产物。
 
+## `polarion_export_document`
+
+统一导出一个已知 LiveDoc，可从 PDF、确定性 JSON、保真离线 HTML 和 Markdown 中选择 1–4 种格式，并可同时下载附件、生成附件映射和 JSON/Markdown 证据报告。`output_profile` 支持 `generic` 与 `obsidian_swrs_wiki`；默认启用附件和证据报告。返回文档/工作项/附件计数、主产物、附件资源、Markdown 质量和证据汇总。
+
+触发场景：用户希望一次调用得到可归档、可机读、可供知识库使用且带质量证据的完整文档包；只需要一种专用产物时可使用下面的 Markdown、附件或原生 PDF 工具。
+
+## `polarion_export_document_markdown`
+
+把已知 LiveDoc 转为通用 Markdown 或 Obsidian SWRS 页面。输出带 YAML frontmatter、Polarion 来源、文档章节、每条工作项的稳定追踪标记、元数据和附件；富文本转换保留安全表格、图片、颜色、上下标和链接。返回质量得分、需求覆盖率、表格、图片和结构问题。
+
+触发场景：用户要把需求文档导入 Obsidian、静态知识库或文本审查流程，并要求工作项 ID、章节、表格和图片仍可追溯时使用。
+
+## `polarion_export_document_assets`
+
+下载一个 LiveDoc 中具备有效来源标识的全部既有附件，按工作项分区保存，并生成映射清单。每项包含工作项 ID、附件 ID、原始文件名、MIME、相对路径、来源 URI、实际字节数和 SHA-256；附件数量和总字节上限在写入前/逐文件写入前失败关闭。
+
+触发场景：用户只需要文档图片和附件资源包，或要为已有 Markdown/HTML 修复本地资源映射时使用。
+
+## `polarion_validate_markdown_export`
+
+读取隔离导出根目录内已有 Markdown，可选结合 JSON 快照取得期望工作项 ID、结合附件映射取得允许的本地资源路径。检查 frontmatter、标题跳级、工作项覆盖率、重复标记、表格错列、缺图、空章节和超长行，返回明确告警与质量得分。它不访问 Polarion，也不写文件。
+
+触发场景：用户已有 Markdown 导出物，需要在发布、入库或批处理下一步之前执行独立质量门禁时使用。
+
+## `polarion_generate_evidence_report`
+
+对隔离目录内 1–5000 个 PDF、JSON、HTML、Markdown 或二进制产物逐项检查格式，计算字节数和 SHA-256，并汇总工作项/附件数量、格式有效率、覆盖率和缺图信息；生成确定性的 JSON 与 Markdown 报告。输入文件必须位于导出根目录内且不能通过符号链接逃逸。
+
+触发场景：用户需要把一次导出或其他隔离产物整理成可审计的证据清单，或需要独立证明文件有效性、完整性和哈希时使用。
+
 ## `polarion_export_documents_batch`
 
 接受 1–50 个明确的 `{project_id, document_location}`。`execute=false` 只规范化、排序、去重并返回完整计划的 SHA-256 摘要，不访问文档也不写文件；执行时必须回传相同参数、`expected_digest` 和安全 `run_id`。工具为每个文档创建独立目录，以不可变 `manifest-NNNNNN.json` 记录检查点，全部完成后写入稳定 `manifest.json`。相同 `run_id` 可跳过已完成项继续失败或未处理项；不同计划不得复用同一运行 ID。
 
-支持 JSON、HTML 和原生 PDF，可选批量附件下载；支持文档数、单文档/总工作项数、下载附件数、下载附件总字节数、0–3 次重试、0–5000 ms 节流和遇错继续策略。清单分别记录附件清单数量与实际下载数量。仅临时传输错误自动重试，错误清单区分权限、未找到、超限、临时传输和一般导出失败。
+支持 JSON、保真 HTML、Markdown 和原生 PDF，可选 Markdown profile 与批量附件下载；每个完成文档自动记录 Markdown 质量并生成证据报告。支持文档数、单文档/总工作项数、下载附件数、下载附件总字节数、0–3 次重试、0–5000 ms 节流和遇错继续策略。清单分别记录附件清单数量与实际下载数量。仅临时传输错误自动重试，错误清单区分权限、未找到、超限、临时传输和一般导出失败。
 
 触发场景：跨项目或同项目批量归档 LiveDoc、形成可恢复的需求证据包，或在长时间导出中需要计划确认、审计清单和断点续跑时使用。
 

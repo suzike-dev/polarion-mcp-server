@@ -47,7 +47,7 @@ const transport = new StdioClientTransport({
   ],
   env: childEnv
 });
-const client = new Client({ name: "polarion-secure-integration-test", version: "1.2.1" });
+const client = new Client({ name: "polarion-secure-integration-test", version: "1.6.0" });
 
 try {
   await client.connect(transport);
@@ -299,7 +299,7 @@ try {
         location: documentLocation,
         output_directory: `${isolatedRun}/snapshot`,
         formats: ["json", "html"],
-        include_attachments: includeDocumentAttachments,
+        include_attachments: false,
         max_work_items: 5000,
         max_attachments: 200,
         max_attachment_bytes: 100_000_000,
@@ -308,6 +308,60 @@ try {
     }, { timeout: 180_000 }));
     if (!Array.isArray(snapshotExport.artifacts) || snapshotExport.artifacts.length !== 2) {
       throw new Error("Structured snapshot did not return JSON and HTML artifacts.");
+    }
+    const unifiedExport = structured(await client.callTool({
+      name: "polarion_export_document",
+      arguments: {
+        project_id: projectId,
+        location: documentLocation,
+        output_directory: `${isolatedRun}/unified`,
+        formats: ["json", "html", "markdown"],
+        output_profile: "obsidian_swrs_wiki",
+        include_attachments: includeDocumentAttachments,
+        generate_evidence_report: true,
+        max_work_items: 5000,
+        max_attachments: 200,
+        max_attachment_bytes: 100_000_000,
+        response_format: "json"
+      }
+    }, { timeout: 300_000, maxTotalTimeout: 420_000 }));
+    if (!Array.isArray(unifiedExport.artifacts) || !isRecord(unifiedExport.markdown_quality) || unifiedExport.markdown_quality.passed !== true || !isRecord(unifiedExport.evidence)) {
+      throw new Error("Unified export did not return Markdown quality and evidence closure.");
+    }
+    const markdownArtifact = unifiedExport.artifacts.find((artifact) => isRecord(artifact) && typeof artifact.file_name === "string" && artifact.file_name.endsWith(".md"));
+    const snapshotArtifact = unifiedExport.artifacts.find((artifact) => isRecord(artifact) && typeof artifact.file_name === "string" && artifact.file_name.endsWith(".json") && !artifact.file_name.includes("assets-manifest"));
+    const assetManifestArtifact = unifiedExport.artifacts.find((artifact) => isRecord(artifact) && typeof artifact.file_name === "string" && artifact.file_name.includes("assets-manifest"));
+    if (!isRecord(markdownArtifact) || typeof markdownArtifact.path !== "string" || !isRecord(snapshotArtifact) || typeof snapshotArtifact.path !== "string") {
+      throw new Error("Unified export did not return Markdown and JSON snapshot paths.");
+    }
+    const markdownValidation = structured(await client.callTool({
+      name: "polarion_validate_markdown_export",
+      arguments: {
+        markdown_path: markdownArtifact.path,
+        snapshot_json_path: snapshotArtifact.path,
+        ...(isRecord(assetManifestArtifact) && typeof assetManifestArtifact.path === "string" ? { asset_manifest_path: assetManifestArtifact.path } : {}),
+        require_frontmatter: true,
+        response_format: "json"
+      }
+    }));
+    if (!isRecord(markdownValidation.quality) || markdownValidation.quality.passed !== true) {
+      throw new Error("Standalone Markdown validation did not pass the unified export.");
+    }
+    const evidenceInputPaths = [...unifiedExport.artifacts, ...(Array.isArray(unifiedExport.attachment_artifacts) ? unifiedExport.attachment_artifacts : [])]
+      .filter(isRecord).map((artifact) => artifact.path).filter((path): path is string => typeof path === "string");
+    const standaloneEvidence = structured(await client.callTool({
+      name: "polarion_generate_evidence_report",
+      arguments: {
+        artifact_paths: evidenceInputPaths,
+        output_directory: `${isolatedRun}/unified`,
+        file_stem: "standalone-evidence",
+        project_id: projectId,
+        document_location: documentLocation,
+        response_format: "json"
+      }
+    }));
+    if (!isRecord(standaloneEvidence.report) || !isRecord(standaloneEvidence.report.completeness) || standaloneEvidence.report.completeness.work_item_coverage !== 1) {
+      throw new Error("Standalone evidence report did not calculate full work-item coverage.");
     }
     const batchArguments = {
       documents: [{ project_id: projectId, document_location: documentLocation }],
@@ -366,6 +420,12 @@ try {
       snapshot_attachment_inventory_count: isRecord(snapshotExport.counts) ? snapshotExport.counts.attachments : undefined,
       snapshot_downloaded_attachment_count: Array.isArray(snapshotExport.attachment_artifacts) ? snapshotExport.attachment_artifacts.length : 0,
       snapshot_attachment_bytes: snapshotExport.attachment_bytes,
+      unified_artifact_count: unifiedExport.artifacts.length,
+      unified_asset_count: Array.isArray(unifiedExport.attachment_artifacts) ? unifiedExport.attachment_artifacts.length : 0,
+      unified_markdown_quality_passed: unifiedExport.markdown_quality.passed,
+      unified_work_item_coverage: unifiedExport.markdown_quality.work_item_coverage,
+      unified_broken_images: Array.isArray(unifiedExport.markdown_quality.broken_image_references) ? unifiedExport.markdown_quality.broken_image_references.length : undefined,
+      standalone_evidence_work_item_coverage: standaloneEvidence.report.completeness.work_item_coverage,
       batch_status: batchExport.manifest.status,
       batch_digest_bound: batchExport.request_digest === batchPreview.request_digest,
       batch_resume_reused_manifest: batchResume.manifest_artifact.reused

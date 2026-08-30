@@ -13,7 +13,7 @@ const transport = new StdioClientTransport({
     POLARION_WRITES_ENABLED: "false"
   }
 });
-const client = new Client({ name: "polarion-mcp-smoke-test", version: "1.5.0" });
+const client = new Client({ name: "polarion-mcp-smoke-test", version: "1.6.0" });
 
 function schemaProperties(tool: unknown): Record<string, unknown> {
   if (!tool || typeof tool !== "object") return {};
@@ -34,10 +34,14 @@ try {
     "polarion_batch_workflow",
     "polarion_create_work_item",
     "polarion_delete_work_item",
+    "polarion_export_document",
+    "polarion_export_document_assets",
+    "polarion_export_document_markdown",
     "polarion_export_document_pdf",
     "polarion_export_document_snapshot",
     "polarion_export_documents_batch",
     "polarion_find_srs_documents",
+    "polarion_generate_evidence_report",
     "polarion_get_attachment",
     "polarion_get_current_user",
     "polarion_get_document",
@@ -65,7 +69,8 @@ try {
     "polarion_set_comment_resolved",
     "polarion_status",
     "polarion_sync_simulink_trace",
-    "polarion_update_work_item"
+    "polarion_update_work_item",
+    "polarion_validate_markdown_export"
   ];
   if (JSON.stringify(names) !== JSON.stringify(expected)) {
     throw new Error(`Unexpected tool list: ${JSON.stringify(names)}`);
@@ -76,7 +81,7 @@ try {
     }
     const annotations = tool.annotations;
     if (!annotations) throw new Error(`${tool.name} is missing MCP annotations.`);
-    const createsLocalArtifact = ["polarion_export_document_pdf", "polarion_export_document_snapshot", "polarion_export_documents_batch", "polarion_get_attachment"].includes(tool.name);
+    const createsLocalArtifact = ["polarion_export_document", "polarion_export_document_assets", "polarion_export_document_markdown", "polarion_export_document_pdf", "polarion_export_document_snapshot", "polarion_export_documents_batch", "polarion_generate_evidence_report", "polarion_get_attachment"].includes(tool.name);
     const isRead = !createsLocalArtifact && !["create", "update", "delete", "add_", "remove_", "set_", "perform_", "manage_", "batch_workflow", "batch_simulink_trace", "sync_simulink_trace"].some((verb) =>
       tool.name.includes(verb)
     );
@@ -98,6 +103,11 @@ try {
   const snapshotExportTool = tools.tools.find((tool) => tool.name === "polarion_export_document_snapshot");
   const batchExportTool = tools.tools.find((tool) => tool.name === "polarion_export_documents_batch");
   const attachmentDownloadTool = tools.tools.find((tool) => tool.name === "polarion_get_attachment");
+  const unifiedExportTool = tools.tools.find((tool) => tool.name === "polarion_export_document");
+  const markdownExportTool = tools.tools.find((tool) => tool.name === "polarion_export_document_markdown");
+  const assetExportTool = tools.tools.find((tool) => tool.name === "polarion_export_document_assets");
+  const markdownValidationTool = tools.tools.find((tool) => tool.name === "polarion_validate_markdown_export");
+  const evidenceTool = tools.tools.find((tool) => tool.name === "polarion_generate_evidence_report");
   const projectGroupsTool = tools.tools.find((tool) => tool.name === "polarion_list_project_groups");
   const projectSummaryTool = tools.tools.find((tool) => tool.name === "polarion_get_project_summary");
   const srsDiscoveryTool = tools.tools.find((tool) => tool.name === "polarion_find_srs_documents");
@@ -125,6 +135,12 @@ try {
   }
   if (!Object.hasOwn(schemaProperties(srsDiscoveryTool), "candidate_limit_per_project") || !Object.hasOwn(schemaProperties(srsSelectionTool), "stage_order")) {
     throw new Error("SRS discovery and selection tools must expose candidate and stage policies.");
+  }
+  if (!Object.hasOwn(schemaProperties(unifiedExportTool), "output_profile") || !Object.hasOwn(schemaProperties(markdownExportTool), "include_attachments") || !Object.hasOwn(schemaProperties(assetExportTool), "max_attachment_bytes")) {
+    throw new Error("Unified, Markdown and asset export tools must expose output profile and bounded attachment controls.");
+  }
+  if (!Object.hasOwn(schemaProperties(markdownValidationTool), "markdown_path") || !Object.hasOwn(schemaProperties(evidenceTool), "artifact_paths")) {
+    throw new Error("Markdown validation and evidence tools must expose isolated artifact inputs.");
   }
   const batchArguments = {
     documents: [{ project_id: "SANDBOX", document_location: "Requirements/Test" }],

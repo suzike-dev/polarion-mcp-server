@@ -1,5 +1,25 @@
 # 变更记录
 
+## 1.6.0 - 2026-08-30
+
+### 为什么升级
+
+- 现有导出能够得到 PDF、JSON、HTML 和附件，但调用入口分散，富文本表格与图片保真不足，也缺少适合 Obsidian/知识库持续使用的 Markdown。
+- 导出完成后没有统一质量门禁和证据报告，无法自动证明需求 ID 是否全覆盖、表格是否错列、图片是否缺失、产物格式和哈希是否有效。
+
+### 改了什么
+
+- 新增 `polarion_export_document` 统一入口，可组合 PDF、JSON、保真 HTML、Markdown、附件映射和证据报告；新增 `polarion_export_document_markdown` 与 `polarion_export_document_assets`，支持通用/Obsidian profile 和完整附件来源映射。
+- 新增 `polarion_validate_markdown_export`，检查 frontmatter、标题层级、需求覆盖率、重复 ID、表格列数、缺图、空章节和超长行；新增 `polarion_generate_evidence_report`，校验各类产物格式并汇总字节数、SHA-256、覆盖率和缺图证据。
+- 新增 `src/markdown.ts` 与 `src/evidence.ts`；离线 HTML 改为白名单清洗 Polarion 富文本，保留安全表格/图片/颜色/上下标，已下载图片改写为本地路径并继续使用限制性 CSP。隔离产物读取新增真实路径、普通文件、符号链接逃逸和大小限制。
+- 批量导出增加 Markdown profile 和逐文档证据报告。MCP 工具由 38 个增加到 43 个；README、工具参考、架构、安全模型、覆盖矩阵、验证记录和能力图同步更新。
+
+### 测试闭环
+
+- 75/75 单元与契约测试、43 工具 stdio smoke 通过；生产依赖使用 npm 官方审计端点复核。
+- 目标 Polarion 强制只读现场闭环：完整 SWR 导出 435 个工作项、119 个附件和 4 个主产物；Markdown 工作项覆盖率 100%、标题跳级 0、表格 311、缺图 0，123 个产物格式校验全部有效。
+- 15 类写工具均在网络前拒绝，没有创建、修改或删除任何 Polarion 内容。MATLAB R2023b/R2025b 独立新会话均通过 MCP、Code Analyzer、7 个 helper、Requirements Toolbox、Simulink Test 和 Simulink Agentic Toolkit，R2023b 保持优先。
+
 ## 1.5.0 - 2026-08-30
 
 ### 为什么升级

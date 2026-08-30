@@ -1,13 +1,15 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.5.0-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.6.0-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
 这是一个面向需求工程、评审治理和模型追踪场景的私有 Polarion Model Context Protocol（MCP）服务器。安装到 Codex、Claude 或其他兼容 MCP 的 Agent Host 后，用户可以直接用自然语言读取、分析和维护 Polarion 项目内容；服务端通过目标 Polarion 自带的 SOAP Web Services 工作，不抓取网页、不读取浏览器 Cookie，也不绕过 Polarion 账号本身的项目权限和审计机制。
 
-在读取与分析方面，它可以从根项目组递归发现项目组和当前账号可读项目，汇总项目中的 LiveDoc、工作项数量、最近文档活动和 SRS/SWR 候选；可以按关键词、车型规则、阶段顺序和最小条目数从多个明确项目发现需求文档，再按车型以“阶段、状态、版本、更新时间、条目数、稳定键”确定性选择最新版并解释每个落选原因。它还可以枚举或按 Module 查询条件筛选 LiveDoc，读取文档、需求和工作项详情，并获取当前用户、项目成员、负责人、评论、审批、附件元数据、字段历史、项目基线、工作流动作和追踪角色。对于离线证据，它既能调用 Polarion 原生 `exportDocumentToPDF` 导出完整 LiveDoc，也能生成包含文档首页、全部工作项和附件清单的确定性 JSON 快照与带 CSP 的离线 HTML，并可选择下载全部既有附件。批量导出支持 dry-run、SHA-256 计划摘要确认、运行清单、数量/容量上限、有限重试和同一 `run_id` 断点续跑。所有文件只写入隔离导出根目录，返回绝对路径、字节数和 SHA-256，同名异内容时拒绝覆盖。
+在读取与分析方面，它可以从根项目组递归发现项目组和当前账号可读项目，汇总项目中的 LiveDoc、工作项数量、最近文档活动和 SRS/SWR 候选；可以按关键词、车型规则、阶段顺序和最小条目数从多个明确项目发现需求文档，再按车型以“阶段、状态、版本、更新时间、条目数、稳定键”确定性选择最新版并解释每个落选原因。它还可以枚举或按 Module 查询条件筛选 LiveDoc，读取文档、需求和工作项详情，并获取当前用户、项目成员、负责人、评论、审批、附件元数据、字段历史、项目基线、工作流动作和追踪角色。
+
+对于离线证据，它支持一次调用统一导出 PDF、确定性 JSON、保真离线 HTML、结构化 Markdown/Obsidian 页面、附件资源映射和证据报告。Markdown 会保留章节层级、需求 ID 追踪标记、合并单元格展开后的表格、图片、颜色与上下标语义；质量门禁检查 frontmatter、标题跳级、需求覆盖率、重复 ID、表格错列、缺图、空章节和超长行。附件映射记录工作项、附件 ID、原文件名、MIME、来源 URI、相对路径、字节数和 SHA-256；证据报告再逐个校验 PDF/JSON/HTML/Markdown/二进制格式，汇总覆盖率和哈希清单。批量导出支持 dry-run、SHA-256 计划摘要确认、运行清单、数量/容量上限、有限重试、同一 `run_id` 断点续跑，以及逐文档 Markdown 质量和证据闭环。所有文件只写入隔离导出根目录，同名异内容时拒绝覆盖。
 
 在写入与治理方面，它支持在项目级或指定 Polarion LiveDoc 中创建需求、任务等工作项，选择性修改已有工作项的标题、描述、类型和状态，以及在精确确认后删除指定工作项；同时支持新增和解决评论、维护负责人和审批状态、上传更新或删除附件、执行单项或批量工作流，以及建立或解除工作项之间的语义追踪关系。写入是正常业务能力，并非默认关闭；管理员仍可通过只读模式、项目白名单和文档白名单进一步限制部署范围。
 
@@ -15,13 +17,13 @@
 
 对于 MATLAB/Simulink，它提供 Polarion ↔ Simulink 外置追踪桥接：可以给单个工作项维护安全模型导航链接，最多批量处理 100 条映射，也可以根据声明式清单识别需要新增、删除、变更或人工处理的冲突。配套 MATLAB helpers 支持 ReqIF/ReqIFZ 引用需求导入、模型元素 `Implement` 链接、Simulink Test 用例 `Verify` 链接、覆盖审计、清单导出和追踪矩阵；链接保存在外部 `.slmx` 中，避免为了追踪改写正式 `.slx`。集成测试覆盖 MATLAB R2023b 和 R2025b，自动发现时优先 R2023b。
 
-当前边界也明确保留：基于需求自动编写测试用例仍为部分支持。Agent 可以生成标题和描述，并使用通用创建工具写成项目允许的 `testcase` 工作项，但结构化测试步骤、自定义测试字段以及需求到用例的一键批量生成和追踪尚未作为专用 MCP 能力打通。
+当前边界也明确保留：基于需求自动编写测试用例仍为部分支持。Agent 可以生成标题和描述，并使用通用创建工具写成项目允许的 `testcase` 工作项，但结构化测试步骤、自定义测试字段以及需求到用例的一键批量生成和追踪尚未作为专用 MCP 能力打通。DOCX 原生导出、固定 Polarion baseline revision 的文档导出，以及跨文档知识图谱也尚未实现。
 
 > Windows 提供一键安装和 DPAPI 凭据加密。Linux/macOS 可以使用 Node.js 与环境变量手动运行。仓库不包含任何账号、密码、token、cookie、私有服务器地址、项目 ID 或需求正文。
 
 ![Polarion MCP 能力全景](docs/images/capability-overview.svg)
 
-上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，38 个工具覆盖项目层级发现、项目内容摘要、SRS 候选识别与阶段选择、结构化/批量文档导出、需求治理全生命周期，并通过受控 SOAP 写入与 MATLAB/Simulink 外置追踪形成闭环。只读 Polarion 导出与 Polarion 写操作分开：导出产物受 dry-run 摘要绑定、隔离根目录、路径穿越防护、容量上限、清单续跑、哈希和拒绝冲突覆盖约束；Polarion 写操作继续使用确认、范围、漂移预检和独立回读机制。
+上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，43 个工具覆盖项目层级发现、项目内容摘要、SRS 候选识别与阶段选择、PDF/JSON/HTML/Markdown/附件统一导出、质量门禁、证据报告、需求治理全生命周期，并通过受控 SOAP 写入与 MATLAB/Simulink 外置追踪形成闭环。只读 Polarion 导出与 Polarion 写操作分开：导出产物受 dry-run 摘要绑定、隔离根目录、路径穿越防护、容量上限、清单续跑、格式校验、哈希和拒绝冲突覆盖约束；Polarion 写操作继续使用确认、范围、漂移预检和独立回读机制。
 
 高频写入场景中，已经支持在指定 Polarion LiveDoc 内创建需求、任务等工作项，选择性修改已有工作项，以及精确确认后删除。基于需求生成测试用例目前为部分支持：Agent 可以生成标题和描述，并按项目已有类型创建普通 `testcase` 工作项；结构化测试步骤、自定义测试字段及需求到用例的一键追踪尚未实现，不能把通用工作项创建当作完整测试用例自动化。
 
@@ -35,10 +37,10 @@
 | 项目发现与摘要 | `polarion_list_accessible_projects`、`polarion_list_project_groups`、`polarion_get_project_summary` | 递归枚举项目/项目组，统计 LiveDoc、已计数工作项、最近活动和 SRS 候选，并标明统计是否完整 |
 | SRS 识别与选择 | `polarion_find_srs_documents`、`polarion_select_latest_srs` | 多项目发现 SRS/SWR 候选，按车型和确定性优先级选择最新版，保留跳过、落选与错误证据 |
 | 文档与需求 | `polarion_get_document`、`polarion_list_documents`、`polarion_query_documents`、`polarion_list_document_requirements`、`polarion_get_work_item`、`polarion_query_work_items` | LiveDoc 枚举、条件筛选、文档内容和工作项查询 |
-| 只读导出 | `polarion_export_document_pdf`、`polarion_export_document_snapshot`、`polarion_export_documents_batch`、`polarion_get_attachment` | 原生 PDF、确定性 JSON、离线 HTML、附件资源与可续跑批量清单 |
+| 只读导出 | `polarion_export_document`、`polarion_export_document_pdf`、`polarion_export_document_snapshot`、`polarion_export_document_markdown`、`polarion_export_document_assets`、`polarion_export_documents_batch`、`polarion_get_attachment` | 统一导出、原生 PDF、确定性 JSON、保真 HTML、Markdown/Obsidian、附件映射与可续跑批量清单 |
 | 人员 | `polarion_list_project_users`、`polarion_list_allowed_assignees`、`polarion_manage_work_item_assignee` | 成员检索与负责人维护 |
 | 评审治理 | `polarion_add_work_item_comment`、`polarion_set_comment_resolved`、`polarion_manage_work_item_approval` | 评论和审批闭环 |
-| 证据与审计 | `polarion_manage_work_item_attachment`、`polarion_get_work_item_history`、`polarion_query_baselines` | 附件维护、字段历史和基线 |
+| 证据与审计 | `polarion_validate_markdown_export`、`polarion_generate_evidence_report`、`polarion_manage_work_item_attachment`、`polarion_get_work_item_history`、`polarion_query_baselines` | Markdown 质量门禁、导出证据报告、附件维护、字段历史和基线 |
 | 工作流 | `polarion_list_work_item_actions`、`polarion_perform_work_item_action`、`polarion_batch_workflow` | 单项及最多 50 项全量预检后批量流转 |
 | 追踪关系 | `polarion_list_link_roles`、`polarion_add_work_item_link`、`polarion_remove_work_item_link` | 工作项间语义追踪 |
 | Simulink | `polarion_manage_simulink_trace`、`polarion_batch_simulink_trace`、`polarion_sync_simulink_trace` + `matlab/*.m` | 单项/批量/声明式同步、ReqIF、模型实现、测试验证和矩阵 |
@@ -56,11 +58,13 @@
 
 ## 结构化与批量文档导出
 
-`polarion_export_document_snapshot` 将一个 LiveDoc 导出为确定性 JSON 和离线 HTML。快照包含文档元数据、首页内容、按文档顺序排列的全部工作项、描述、关系、自定义字段和附件清单；`include_attachments=true` 时，还会逐个下载既有附件并返回每个文件的来源 URI、大小和 SHA-256。HTML 对 Polarion 内容做转义并使用限制性 CSP，不执行需求正文中可能包含的脚本或外部资源。
+`polarion_export_document` 是首选统一入口，可按需组合 PDF、JSON、HTML 和 Markdown，并选择附件资源与 JSON/Markdown 双格式证据报告。`polarion_export_document_snapshot` 保留兼容入口；`polarion_export_document_markdown` 和 `polarion_export_document_assets` 分别用于只取知识库页面或附件资源包。快照包含文档元数据、首页内容、按文档顺序排列的全部工作项、描述、关系、自定义字段和附件清单；`include_attachments=true` 时，附件会写入按工作项分区的资源目录并生成完整映射清单。HTML 对富文本做白名单清洗、把已下载图片改写为本地相对路径，并使用限制性 CSP。
+
+`polarion_validate_markdown_export` 可独立复核已有 Markdown、JSON 快照和附件映射；`polarion_generate_evidence_report` 可对隔离目录中的任意导出集合生成格式有效性、字节数、SHA-256、工作项覆盖率与缺图汇总。两者只允许读取 `POLARION_EXPORT_ROOT` 内的普通文件，并拒绝路径穿越或符号链接逃逸。
 
 `polarion_export_documents_batch` 采用两阶段调用：先以 `execute=false` 生成规范化计划和 64 位 SHA-256 `request_digest`，用户确认后再用相同参数、`expected_digest` 和 `run_id` 执行。每个文档独立记录成功、失败、尝试次数、工作项数、附件数和产物；不可变检查点用于中断恢复，全部完成后生成稳定 `manifest.json`。重复调用相同 `run_id` 会跳过已完成文档并复用相同内容，若计划摘要或内容发生变化则拒绝继续。
 
-批量能力默认最多 20 个文档，并可显式设置文档数、单文档/总工作项数、附件数、附件总字节数、重试次数和节流间隔。只有超时或临时传输错误会自动重试；权限、未找到、超限等错误直接进入清单，避免无意义重放。
+批量能力默认最多 20 个文档，并可显式设置文档数、单文档/总工作项数、附件数、附件总字节数、重试次数和节流间隔。它现已支持 Markdown profile，并为每个成功文档自动生成质量结果和证据报告。只有超时或临时传输错误会自动重试；权限、未找到、超限等错误直接进入清单，避免无意义重放。
 
 ## Simulink 与测试追踪
 
@@ -298,7 +302,7 @@ npm run build
 
 ```powershell
 npm test                 # 严格编译 + 单元/契约测试
-npm run smoke            # MCP 协议和 38 个工具清单
+npm run smoke            # MCP 协议和 43 个工具清单
 npm run integration:matlab # 隔离 MATLAB/Simulink/Requirements Toolbox 闭环
 npm audit --omit=dev --registry=https://registry.npmjs.org # 生产依赖漏洞检查
 npm run integration:matlab:matrix                         # R2023b 优先，随后验证 R2025b
