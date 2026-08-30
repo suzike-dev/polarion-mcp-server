@@ -1,7 +1,17 @@
 # 发布验证记录
 
-版本：1.4.0
+版本：1.5.0
 日期：2026-08-30
+
+## v1.5.0 项目内容识别与 SRS 最新版选择闭环
+
+- 38 个 MCP 工具通过 stdio smoke；新增 4 个工具均具备触发场景、严格 Schema、只读 annotations、数量上限和显式证据字段。
+- 68 项单元/契约测试通过，覆盖项目组递归、项目读取、Module 工作项计数、SRS 关键词/阶段边界/车型/版本识别以及稳定选择与中文落选理由。
+- 目标 Polarion 强制只读现场闭环：读取 8 个项目组；BE14 项目摘要返回 10 个 LiveDoc、已统计 563 个文档工作项；候选发现实际计数 2 个关键词候选、筛出 1 个合格 SRS/SWR，9 个跳过项均保留原因，最终选择完整 SWR（435 项）作为该车型结果。
+- 新能力明确标记 `source_revision: head` 和 `baseline_revision: null`，未把当前数据冒充为 Polarion baseline。
+- `npm run verify` 全部通过：68/68 测试、38 工具 smoke、8 张 SVG 校验、安全扫描和 Git 历史秘密扫描均正常；生产依赖审计为 0 个漏洞，npm dry-run 包含 137 个条目。
+- MATLAB R2023b 与 R2025b 均在独立新会话中通过 MATLAB MCP、Code Analyzer、7 个 helper、Requirements Toolbox、Simulink Test、`model_overview` 和 `model_read`；R2023b 仍为优先版本。
+- 15 类 Polarion 写工具继续在网络写入前全部拒绝；没有创建、修改或删除任何 Polarion 内容。最终只读回归同时验证原生 PDF 12,515,069 字节、435 项结构化快照、119 个附件清单、批量 manifest 续跑和 402,540 字节既有附件下载；PDF 是服务器即时生成物，不要求跨运行字节数或哈希固定。
 
 ## v1.4.0 结构化快照与可恢复批量导出闭环
 

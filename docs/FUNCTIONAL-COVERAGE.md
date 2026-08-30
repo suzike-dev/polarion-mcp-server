@@ -6,6 +6,10 @@
 |---|---:|---:|---:|---|
 | `polarion_status` | Yes | Yes | Authentication and WSDL verified | Complete |
 | `polarion_list_accessible_projects` | Yes | Yes | 当前账号递归发现 56 个可读项目 | Complete |
+| `polarion_list_project_groups` | Yes | Yes | 从根组读取 8 个项目组并保留父子层级、深度和截断标记 | Complete |
+| `polarion_get_project_summary` | Yes | Yes | BE14 读取 10 个 LiveDoc，计数 563 个文档工作项并识别 1 个 SRS/SWR 候选 | Complete |
+| `polarion_find_srs_documents` | Yes | Yes | BE14 扫描 10 个文档，1 个候选达到阈值；9 个跳过项均返回原因 | Complete (`head`) |
+| `polarion_select_latest_srs` | Yes | Yes | 按车型选择 BE14 完整 SWR（435 项），返回确定性策略和落选证据 | Complete (`head`) |
 | `polarion_list_documents` | Yes | Yes | BE14 项目返回 10 个 LiveDoc/Module | Complete |
 | `polarion_query_documents` | Yes | Yes | `title:Software` 在 BE14 项目返回 4 个候选；无效语法结构化报错 | Complete |
 | `polarion_export_document_pdf` | Yes | Yes | 最终回归完整 SWR 原生 PDF 导出 12,514,980 字节并生成 SHA-256 | Complete |

@@ -13,7 +13,7 @@ const transport = new StdioClientTransport({
     POLARION_WRITES_ENABLED: "false"
   }
 });
-const client = new Client({ name: "polarion-mcp-smoke-test", version: "1.2.1" });
+const client = new Client({ name: "polarion-mcp-smoke-test", version: "1.5.0" });
 
 function schemaProperties(tool: unknown): Record<string, unknown> {
   if (!tool || typeof tool !== "object") return {};
@@ -37,9 +37,11 @@ try {
     "polarion_export_document_pdf",
     "polarion_export_document_snapshot",
     "polarion_export_documents_batch",
+    "polarion_find_srs_documents",
     "polarion_get_attachment",
     "polarion_get_current_user",
     "polarion_get_document",
+    "polarion_get_project_summary",
     "polarion_get_work_item",
     "polarion_get_work_item_history",
     "polarion_list_accessible_projects",
@@ -47,6 +49,7 @@ try {
     "polarion_list_document_requirements",
     "polarion_list_documents",
     "polarion_list_link_roles",
+    "polarion_list_project_groups",
     "polarion_list_project_users",
     "polarion_list_work_item_actions",
     "polarion_manage_simulink_trace",
@@ -58,6 +61,7 @@ try {
     "polarion_query_documents",
     "polarion_query_work_items",
     "polarion_remove_work_item_link",
+    "polarion_select_latest_srs",
     "polarion_set_comment_resolved",
     "polarion_status",
     "polarion_sync_simulink_trace",
@@ -94,6 +98,10 @@ try {
   const snapshotExportTool = tools.tools.find((tool) => tool.name === "polarion_export_document_snapshot");
   const batchExportTool = tools.tools.find((tool) => tool.name === "polarion_export_documents_batch");
   const attachmentDownloadTool = tools.tools.find((tool) => tool.name === "polarion_get_attachment");
+  const projectGroupsTool = tools.tools.find((tool) => tool.name === "polarion_list_project_groups");
+  const projectSummaryTool = tools.tools.find((tool) => tool.name === "polarion_get_project_summary");
+  const srsDiscoveryTool = tools.tools.find((tool) => tool.name === "polarion_find_srs_documents");
+  const srsSelectionTool = tools.tools.find((tool) => tool.name === "polarion_select_latest_srs");
   if (!Object.hasOwn(schemaProperties(queryTool), "offset")) {
     throw new Error("polarion_query_work_items must expose offset pagination.");
   }
@@ -111,6 +119,12 @@ try {
   }
   if (!Object.hasOwn(schemaProperties(batchExportTool), "expected_digest") || !Object.hasOwn(schemaProperties(batchExportTool), "run_id") || !Object.hasOwn(schemaProperties(batchExportTool), "execute")) {
     throw new Error("Batch export must expose dry-run, digest binding and resumable run_id controls.");
+  }
+  if (!Object.hasOwn(schemaProperties(projectGroupsTool), "max_depth") || !Object.hasOwn(schemaProperties(projectSummaryTool), "work_item_count_document_limit")) {
+    throw new Error("Project discovery and summary tools must expose bounded traversal and counting controls.");
+  }
+  if (!Object.hasOwn(schemaProperties(srsDiscoveryTool), "candidate_limit_per_project") || !Object.hasOwn(schemaProperties(srsSelectionTool), "stage_order")) {
+    throw new Error("SRS discovery and selection tools must expose candidate and stage policies.");
   }
   const batchArguments = {
     documents: [{ project_id: "SANDBOX", document_location: "Requirements/Test" }],

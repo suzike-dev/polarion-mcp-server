@@ -24,6 +24,8 @@ import { PolarionSoapClient } from "./soap.js";
 import type { PaginatedWorkItems, ResponseFormat } from "./types.js";
 import { classifyExportError, createBatchManifest, createBatchPlan, makeDocumentSnapshot, renderSnapshotHtml, stableJson } from "./export.js";
 import type { BatchManifest, SnapshotFormat } from "./export.js";
+import { createSrsCandidate, DEFAULT_SRS_KEYWORDS, DEFAULT_STAGE_ORDER, detectStage, extractVersion, selectLatestSrs } from "./selection.js";
+import type { SrsCandidate } from "./selection.js";
 import { isSafeManagedTracePrefix, isSafeTraceUrl, normalizeTraceEntries, reconcileTraceEntries, traceBatchDigest, traceSyncDigest, urlMatchesManagedTracePrefix } from "./trace.js";
 
 const config = loadConfig();
@@ -285,6 +287,284 @@ export function createServer(): McpServer {
         return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
       } catch (error: unknown) {
         return errorResult("项目发现", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_list_project_groups",
+    {
+      title: "列出 Polarion 项目组层级",
+      description:
+        "当用户要了解 Polarion 项目树、按项目组限定后续项目发现范围，或核对项目属于哪个产品线/组织层级时使用；递归读取项目组，不读取或修改工作项。",
+      inputSchema: z.object({
+        root_group_uri: z.string().min(1).max(2000).optional(),
+        max_depth: z.number().int().min(0).max(20).default(10),
+        limit: z.number().int().min(1).max(2000).default(500),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ root_group_uri, max_depth, limit, response_format }) => {
+      try {
+        const result = await client.listProjectGroups(root_group_uri, max_depth, limit);
+        const data = { ...result, count: result.groups.length };
+        const markdown = [
+          "# Polarion 项目组",
+          "",
+          `返回 ${result.groups.length} 个项目组${result.truncated ? "（达到上限，结果已截断）" : ""}。`,
+          "",
+          ...result.groups.map((group) => `${"  ".repeat(group.depth)}- ${group.name ?? group.location ?? group.uri ?? "未命名"}：${group.project_ids.length} 个直接项目`)
+        ].join("\n");
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("项目组读取", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_get_project_summary",
+    {
+      title: "读取 Polarion 项目内容摘要",
+      description:
+        "当用户要判断一个项目是否为空、包含多少 LiveDoc 和文档工作项、最近文档活动时间以及有多少 SRS/SWR 候选时使用；统计结果带范围上限和完整性标记。",
+      inputSchema: z.object({
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        document_limit: z.number().int().min(1).max(500).default(200),
+        work_item_count_document_limit: z.number().int().min(0).max(100).default(20),
+        srs_keywords: z.array(z.string().min(1).max(100)).min(1).max(30).default([...DEFAULT_SRS_KEYWORDS]),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ project_id, polarion_url, document_limit, work_item_count_document_limit, srs_keywords, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const project = await client.getProject(context.projectId);
+        const documents = await client.queryDocuments(context.projectId, "", "updated", defaultDocumentFields, document_limit);
+        const documentSummaries = [];
+        let totalWorkItems = 0;
+        let countedDocuments = 0;
+        let srsCandidateCount = 0;
+        for (const document of documents) {
+          let workItemCount: number | undefined;
+          if (countedDocuments < work_item_count_document_limit && document.uri) {
+            workItemCount = await client.countDocumentWorkItems(document.uri);
+            countedDocuments += 1;
+            totalWorkItems += workItemCount;
+          }
+          const candidate = createSrsCandidate({
+            projectId: context.projectId,
+            projectName: project.name,
+            document,
+            workItemCount: workItemCount ?? 0,
+            keywords: srs_keywords,
+            stageOrder: DEFAULT_STAGE_ORDER,
+            vehicleRules: []
+          });
+          if (candidate) srsCandidateCount += 1;
+          documentSummaries.push({
+            location: document.module_location ?? document.location,
+            title: document.title,
+            status: document.status,
+            updated: document.updated,
+            uri: document.uri,
+            work_item_count: workItemCount,
+            work_item_count_status: workItemCount === undefined ? "not_counted_due_to_limit" : "counted",
+            srs_candidate: Boolean(candidate)
+          });
+        }
+        const latestDocumentUpdated = documents.map((document) => document.updated).filter((value): value is string => Boolean(value)).sort().at(-1);
+        const documentsWithUri = documents.filter((document) => Boolean(document.uri)).length;
+        const contentCountComplete = countedDocuments === documentsWithUri && documents.length < document_limit;
+        const substantiveContent = totalWorkItems > 0 ? true : contentCountComplete ? false : undefined;
+        const data = {
+          project,
+          module_count: documents.length,
+          module_count_may_be_truncated: documents.length === document_limit,
+          counted_document_count: countedDocuments,
+          work_item_count_for_counted_documents: totalWorkItems,
+          work_item_count_complete: contentCountComplete,
+          latest_document_updated: latestDocumentUpdated,
+          recent_activity_source: "latest_document_updated",
+          srs_candidate_count: srsCandidateCount,
+          substantive_content: substantiveContent,
+          substantive_content_status: totalWorkItems > 0
+            ? "confirmed"
+            : contentCountComplete
+              ? "not_found_in_complete_scan"
+              : "unknown_due_to_count_limit",
+          documents: documentSummaries
+        };
+        const markdown = `# ${project.name ?? context.projectId} 项目摘要\n\n- LiveDoc：${documents.length}${data.module_count_may_be_truncated ? "+" : ""}\n- 已统计文档：${countedDocuments}\n- 已统计工作项：${totalWorkItems}\n- SRS/SWR 候选：${srsCandidateCount}\n- 最近文档更新时间：${latestDocumentUpdated ?? "未知"}\n- 内容统计完整：${data.work_item_count_complete}`;
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("项目内容摘要读取", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_find_srs_documents",
+    {
+      title: "发现 Polarion SRS/SWR 候选文档",
+      description:
+        "当用户要在一个或多个明确项目中自动查找 SRS、SWR、软件需求或需求规格 LiveDoc，并取得阶段、车型、条目数量和淘汰证据时使用；返回全部合格候选，不会直接替用户选唯一文档。",
+      inputSchema: z.object({
+        project_ids: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/)).min(1).max(50),
+        keywords: z.array(z.string().min(1).max(100)).min(1).max(30).default([...DEFAULT_SRS_KEYWORDS]),
+        stage_order: z.array(z.string().min(1).max(20)).min(1).max(30).default([...DEFAULT_STAGE_ORDER]),
+        vehicle_rules: z.array(z.object({
+          vehicle: z.string().min(1).max(100),
+          patterns: z.array(z.string().min(1).max(100)).min(1).max(20)
+        }).strict()).max(100).default([]),
+        min_work_items: z.number().int().min(0).max(100_000).default(20),
+        document_limit_per_project: z.number().int().min(1).max(500).default(200),
+        candidate_limit_per_project: z.number().int().min(1).max(100).default(50),
+        throttle_ms: z.number().int().min(0).max(2000).default(0),
+        include_skipped_documents: z.boolean().default(true),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ project_ids, keywords, stage_order, vehicle_rules, min_work_items, document_limit_per_project, candidate_limit_per_project, throttle_ms, include_skipped_documents, response_format }) => {
+      try {
+        const candidates: SrsCandidate[] = [];
+        const skippedDocuments: Array<{ project_id: string; document_location?: string | undefined; title?: string | undefined; reason: string }> = [];
+        const errors: Array<{ project_id: string; code: string; message: string }> = [];
+        const projectSummaries = [];
+        for (const projectId of [...new Set(project_ids)].sort()) {
+          try {
+            const project = await client.getProject(projectId);
+            const documents = await client.queryDocuments(projectId, "", "updated", defaultDocumentFields, document_limit_per_project);
+            let projectCandidateCount = 0;
+            let evaluatedCandidateCount = 0;
+            for (const document of documents) {
+              const preliminary = createSrsCandidate({
+                projectId,
+                projectName: project.name,
+                document,
+                workItemCount: 0,
+                keywords,
+                stageOrder: stage_order,
+                vehicleRules: vehicle_rules
+              });
+              const location = document.module_location ?? document.location;
+              if (!preliminary) {
+                if (include_skipped_documents) skippedDocuments.push({ project_id: projectId, document_location: location, title: document.title, reason: location ? "keyword_not_matched" : "missing_document_location" });
+                continue;
+              }
+              if (!document.uri) {
+                skippedDocuments.push({ project_id: projectId, document_location: location, title: document.title, reason: "missing_module_uri" });
+                continue;
+              }
+              if (evaluatedCandidateCount >= candidate_limit_per_project) {
+                skippedDocuments.push({ project_id: projectId, document_location: location, title: document.title, reason: "candidate_limit_exceeded" });
+                continue;
+              }
+              evaluatedCandidateCount += 1;
+              const workItemCount = await client.countDocumentWorkItems(document.uri);
+              if (throttle_ms > 0) await new Promise((resolveDelay) => setTimeout(resolveDelay, throttle_ms));
+              if (workItemCount < min_work_items) {
+                skippedDocuments.push({ project_id: projectId, document_location: location, title: document.title, reason: `below_min_work_items:${workItemCount}<${min_work_items}` });
+                continue;
+              }
+              const candidate = createSrsCandidate({
+                projectId,
+                projectName: project.name,
+                document,
+                workItemCount,
+                keywords,
+                stageOrder: stage_order,
+                vehicleRules: vehicle_rules
+              })!;
+              candidates.push(candidate);
+              projectCandidateCount += 1;
+            }
+            projectSummaries.push({ project_id: projectId, project_name: project.name, document_count: documents.length, document_count_may_be_truncated: documents.length === document_limit_per_project, evaluated_candidate_count: evaluatedCandidateCount, candidate_count: projectCandidateCount });
+          } catch (error: unknown) {
+            errors.push({ project_id: projectId, code: classifyExportError(error), message: (error instanceof Error ? error.message : String(error)).slice(0, 1000) });
+          }
+        }
+        const data = {
+          source_revision: "head",
+          baseline_revision: null,
+          baseline_note: "本工具当前明确读取 head；如需 baseline 文档，应先固定 baseline revision，不能把 head 结果标成基线结果。",
+          policy: { keywords, stage_order, min_work_items, vehicle_rules },
+          project_summaries: projectSummaries,
+          candidate_count: candidates.length,
+          candidates,
+          skipped_documents: skippedDocuments,
+          errors
+        };
+        const markdown = `# SRS/SWR 候选文档\n\n- 项目：${projectSummaries.length}\n- 合格候选：${candidates.length}\n- 跳过文档：${skippedDocuments.length}\n- 项目错误：${errors.length}\n- 版本来源：head\n\n${candidates.map((candidate) => `- ${candidate.project_id}/${candidate.document_location}：${candidate.title ?? "无标题"}；阶段 ${candidate.stage ?? "未识别"}；车型 ${candidate.vehicle}；${candidate.work_item_count} 条`).join("\n")}`;
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("SRS/SWR 候选发现", error);
+      }
+    }
+  );
+
+  const srsCandidateSchema = z.object({
+    project_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/),
+    project_name: z.string().max(500).optional(),
+    document_location: z.string().min(1).max(500),
+    title: z.string().max(1000).optional(),
+    type: z.string().max(100).optional(),
+    status: z.string().max(100).optional(),
+    updated: z.string().max(100).optional(),
+    module_uri: z.string().max(2000).optional(),
+    work_item_count: z.number().int().min(0).max(1_000_000),
+    matched_keywords: z.array(z.string().max(100)).max(30).default([]),
+    stage: z.string().max(20).optional(),
+    stage_rank: z.number().int().min(0).max(100).optional(),
+    vehicle: z.string().min(1).max(100),
+    version: z.array(z.number().int().min(0)).max(4).optional(),
+    source_revision: z.literal("head").default("head")
+  }).strict();
+
+  server.registerTool(
+    "polarion_select_latest_srs",
+    {
+      title: "按车型选择最新阶段 SRS",
+      description:
+        "当用户已有 SRS/SWR 候选清单，并要按车型分别依据阶段、状态、版本、更新时间和条目数量选择最优文档，同时查看每个落选理由时使用；本工具只做确定性选择，不访问或修改 Polarion。",
+      inputSchema: z.object({
+        candidates: z.array(srsCandidateSchema).min(1).max(1000),
+        stage_order: z.array(z.string().min(1).max(20)).min(1).max(30).default([...DEFAULT_STAGE_ORDER]),
+        preferred_statuses: z.array(z.string().min(1).max(100)).min(1).max(20).default(["released", "approved", "final"]),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ candidates, stage_order, preferred_statuses, response_format }) => {
+      try {
+        const normalizedCandidates: SrsCandidate[] = candidates.map((candidate) => {
+          const detected = detectStage(`${candidate.title ?? ""} ${candidate.document_location} ${candidate.stage ?? ""}`, stage_order);
+          const explicitStageIndex = candidate.stage
+            ? stage_order.findIndex((stage) => stage.toLowerCase() === candidate.stage!.toLowerCase())
+            : -1;
+          return {
+            ...candidate,
+            stage: candidate.stage ?? detected.stage,
+            stage_rank: candidate.stage ? (explicitStageIndex >= 0 ? explicitStageIndex : stage_order.length) : detected.rank,
+            version: candidate.version ?? extractVersion(`${candidate.title ?? ""} ${candidate.document_location}`),
+            source_revision: "head"
+          };
+        });
+        const selection = selectLatestSrs({ candidates: normalizedCandidates, preferredStatuses: preferred_statuses });
+        const data = {
+          source_revision: "head",
+          policy: { stage_order, preferred_statuses, tie_breakers: ["stage", "status", "version", "updated", "work_item_count", "stable_key"] },
+          vehicle_count: selection.selected.length,
+          ...selection
+        };
+        const markdown = `# 最新阶段 SRS 选择结果\n\n${selection.selected.map((entry) => `- ${entry.vehicle}：${entry.candidate.project_id}/${entry.candidate.document_location}\n  - ${entry.reason}`).join("\n")}\n\n落选候选：${selection.rejected.length} 个。`;
+        return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("最新阶段 SRS 选择", error);
       }
     }
   );

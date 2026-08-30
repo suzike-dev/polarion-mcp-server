@@ -19,10 +19,10 @@ const matlabPath = (value) => value.replaceAll("\\", "/").replaceAll("'", "''");
 
 const transport = new StdioClientTransport({
   command: serverPath,
-  args: ["--matlab-root", matlabRoot, "--extension-file", extensionFile],
+  args: ["--matlab-root", matlabRoot, "--matlab-session-mode", "new", "--extension-file", extensionFile],
   env: Object.fromEntries(Object.entries(process.env).filter((entry) => typeof entry[1] === "string"))
 });
-const client = new Client({ name: "polarion-matlab-integration-test", version: "1.2.1" });
+const client = new Client({ name: "polarion-matlab-integration-test", version: "1.5.0" });
 const callTool = (params) => client.callTool(params, { timeout: 180_000, maxTotalTimeout: 300_000 });
 
 function toolText(result) {

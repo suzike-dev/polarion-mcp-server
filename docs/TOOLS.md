@@ -38,6 +38,32 @@ Returns document ID, title, type, status, location, URI, and update timestamp.
 
 触发场景：盘点当前账号可读项目，或在跨项目文档查询和批量导出前建立明确范围。
 
+## `polarion_list_project_groups`
+
+从根项目组开始按层级读取子项目组，返回根组、各组 URI、父组 URI、深度和截断状态。`max_depth` 为 0–20，`limit` 为 1–1000；超过限制时明确标记 `truncated`，不会把部分树当成完整树。
+
+触发场景：用户要了解 Polarion 项目组层级、按组织结构定位项目范围，或在跨项目 SRS 发现前建立可解释的项目边界。
+
+## `polarion_get_project_summary`
+
+读取一个明确项目的元数据和 LiveDoc，并在配置上限内统计各文档工作项数量、最近文档更新时间和 SRS/SWR 候选数。返回 `module_count_may_be_truncated`、`work_item_count_complete` 和 `substantive_content_status`；统计受限时内容状态为 `unknown_due_to_count_limit`，不会误报项目为空。
+
+触发场景：判断项目是否包含实质需求内容、比较候选项目，或在大范围导出前估算 LiveDoc 和工作项规模。
+
+## `polarion_find_srs_documents`
+
+在 1–50 个明确 `project_ids` 中，以关键词、阶段顺序、车型规则和最小工作项数量发现 SRS/SWR LiveDoc。每个项目最多读取 500 个文档，并以 `candidate_limit_per_project` 限制实际执行工作项计数的候选数；结果分别返回已检查候选数与合格候选数，并包含跳过原因、截断标记和项目级错误。它不会静默选唯一文档，也不会修改 Polarion。
+
+触发场景：用户只知道车型、项目范围或需求文档命名规律，需要自动找出可供后续分析、导出或入库的完整 SRS/SWR 候选集。
+
+## `polarion_select_latest_srs`
+
+对已有候选按车型分组，并依次依据阶段顺序、首选状态、显式版本、更新时间、条目数量和稳定键选择唯一最优项；所有落选候选都返回明确理由。本工具是纯确定性计算，不访问 Polarion。
+
+触发场景：候选集中同时存在 EP、DV、PVS、SOP 或多个修订版本，需要按约定规则为每个车型选最新阶段文档并保留决策证据。
+
+发现和选择工具当前都明确使用 `head` 数据。结果会返回 `source_revision: head` 和基线说明；如需基线快照，必须在后续能力中显式固定 baseline revision。
+
 ## `polarion_list_documents`
 
 列出目标项目下的 LiveDoc/Module 元数据，返回 ID、标题、类型、状态、位置、项目、作者和更新时间。`limit` 为 1–500。

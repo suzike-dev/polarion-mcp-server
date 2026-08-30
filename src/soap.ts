@@ -1057,6 +1057,71 @@ export class PolarionSoapClient {
     return { root_group: rootGroup, projects };
   }
 
+  public async listProjectGroups(rootGroupUri: string | undefined, maxDepth: number, limit: number): Promise<{
+    root_group: PolarionProjectGroup;
+    groups: Array<PolarionProjectGroup & { depth: number }>;
+    truncated: boolean;
+  }> {
+    await this.authenticate();
+    let rootGroup: PolarionProjectGroup;
+    if (rootGroupUri) {
+      const rootXml = await this.request(
+        "ProjectWebService", PROJECT_SERVICE_NAMESPACE, "getProjectGroup",
+        `<svc:projectGroupURI>${escapeXml(rootGroupUri)}</svc:projectGroupURI>`
+      );
+      rootGroup = normalizeProjectGroup(unwrapSoapReturn(rootXml, "getProjectGroupReturn"));
+    } else {
+      const rootXml = await this.request("ProjectWebService", PROJECT_SERVICE_NAMESPACE, "getRootProjectGroup", "");
+      rootGroup = normalizeProjectGroup(unwrapSoapReturn(rootXml, "getRootProjectGroupReturn"));
+    }
+    if (!rootGroup.uri) throw new Error("Polarion root project group did not return a URI.");
+    const groups: Array<PolarionProjectGroup & { depth: number }> = [{ ...rootGroup, depth: 0 }];
+    const seen = new Set([rootGroup.uri]);
+    let cursor = 0;
+    let truncated = false;
+    while (cursor < groups.length) {
+      const current = groups[cursor++]!;
+      if (current.depth >= maxDepth) continue;
+      const xml = await this.request(
+        "ProjectWebService", PROJECT_SERVICE_NAMESPACE, "getContainedGroups",
+        `<svc:projectGroupURI>${escapeXml(current.uri!)}</svc:projectGroupURI>`
+      );
+      for (const child of asArray(unwrapSoapReturn(xml, "getContainedGroupsReturn")).map(normalizeProjectGroup)) {
+        if (!child.uri || child.unresolvable || seen.has(child.uri)) continue;
+        if (groups.length >= limit) {
+          truncated = true;
+          break;
+        }
+        seen.add(child.uri);
+        groups.push({ ...child, depth: current.depth + 1 });
+      }
+      if (truncated) break;
+    }
+    return { root_group: rootGroup, groups, truncated };
+  }
+
+  public async getProject(projectId: string): Promise<PolarionProject> {
+    await this.authenticate();
+    const xml = await this.request(
+      "ProjectWebService", PROJECT_SERVICE_NAMESPACE, "getProject",
+      `<svc:projectID>${escapeXml(projectId)}</svc:projectID>`
+    );
+    return normalizeProject(unwrapSoapReturn(xml, "getProjectReturn"));
+  }
+
+  public async countDocumentWorkItems(documentUri: string): Promise<number> {
+    await this.authenticate();
+    const xml = await this.request(
+      "TrackerWebService", TRACKER_SERVICE_NAMESPACE, "getModuleWorkItemUris",
+      `<svc:moduleURI>${escapeXml(documentUri)}</svc:moduleURI>` +
+        `<svc:parentWorkItemURI xsi:nil="true"/>` +
+        `<svc:deep>true</svc:deep>`
+    );
+    return asArray(unwrapSoapReturn(xml, "getModuleWorkItemUrisReturn"))
+      .map(stringValue)
+      .filter((value): value is string => Boolean(value)).length;
+  }
+
   public async queryDocuments(
     projectId: string,
     query: string,

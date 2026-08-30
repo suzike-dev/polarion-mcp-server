@@ -41,6 +41,27 @@ test("project discovery reads the root group and recursively contained projects"
   assert.match(requests[2] ?? "", /<svc:projectGroupURI>subterra:group:root<\/svc:projectGroupURI>/);
 });
 
+test("project group traversal, project summary source and document URI count use live WSDL contracts", async () => {
+  const requests: string[] = [];
+  const client = fake([
+    '<getRootProjectGroupResponse><getRootProjectGroupReturn uri="subterra:group:root"><name>Root</name></getRootProjectGroupReturn></getRootProjectGroupResponse>',
+    '<getContainedGroupsResponse><getContainedGroupsReturn uri="subterra:group:product"><name>Product</name><parentURI>subterra:group:root</parentURI><projectIDs><string>P1</string></projectIDs></getContainedGroupsReturn></getContainedGroupsResponse>',
+    '<getProjectResponse><getProjectReturn uri="subterra:project:p1"><id>P1</id><name>Project One</name><active>true</active></getProjectReturn></getProjectResponse>',
+    '<getModuleWorkItemUrisResponse><getModuleWorkItemUrisReturn>subterra:wi:1</getModuleWorkItemUrisReturn><getModuleWorkItemUrisReturn>subterra:wi:2</getModuleWorkItemUrisReturn></getModuleWorkItemUrisResponse>'
+  ], requests);
+  const groups = await client.listProjectGroups(undefined, 1, 10);
+  assert.equal(groups.groups.length, 2);
+  assert.equal(groups.groups[1]?.depth, 1);
+  assert.deepEqual(groups.groups[1]?.project_ids, ["P1"]);
+  const project = await client.getProject("P1");
+  assert.equal(project.name, "Project One");
+  const count = await client.countDocumentWorkItems("subterra:module:swr");
+  assert.equal(count, 2);
+  assert.match(requests[3] ?? "", /<svc:projectID>P1<\/svc:projectID>/);
+  assert.match(requests[4] ?? "", /<svc:moduleURI>subterra:module:swr<\/svc:moduleURI>/);
+  assert.match(requests[4] ?? "", /<svc:deep>true<\/svc:deep>/);
+});
+
 test("document query is project-scoped and returns module metadata", async () => {
   const requests: string[] = [];
   const client = fake([

@@ -73,6 +73,72 @@ try {
     throw new Error("Project discovery did not return a structured project inventory.");
   }
 
+  const projectGroups = structured(await client.callTool({
+    name: "polarion_list_project_groups",
+    arguments: { max_depth: 3, limit: 500, response_format: "json" }
+  }));
+  if (typeof projectGroups.count !== "number" || !Array.isArray(projectGroups.groups)) {
+    throw new Error("Project-group discovery did not return a structured hierarchy.");
+  }
+
+  let srsDiscoverySummary: UnknownRecord | undefined;
+  if (projectId) {
+    const projectSummary = structured(await client.callTool({
+      name: "polarion_get_project_summary",
+      arguments: {
+        project_id: projectId,
+        document_limit: 100,
+        work_item_count_document_limit: 20,
+        response_format: "json"
+      }
+    }, { timeout: 180_000 }));
+    if (typeof projectSummary.module_count !== "number" || !Array.isArray(projectSummary.documents)) {
+      throw new Error("Project summary did not return document and content-scale evidence.");
+    }
+    const found = structured(await client.callTool({
+      name: "polarion_find_srs_documents",
+      arguments: {
+        project_ids: [projectId],
+        vehicle_rules: [{ vehicle: "B14", patterns: ["45_SPE25_BQ1_TM_002", "B14"] }],
+        min_work_items: 20,
+        document_limit_per_project: 100,
+        candidate_limit_per_project: 50,
+        include_skipped_documents: true,
+        response_format: "json"
+      }
+    }, { timeout: 180_000 }));
+    if (!Array.isArray(found.candidates) || found.candidates.length === 0 || found.source_revision !== "head") {
+      throw new Error("SRS discovery did not return a non-empty explicit head candidate set.");
+    }
+    const firstProjectSummary = Array.isArray(found.project_summaries) ? found.project_summaries.find(isRecord) : undefined;
+    if (typeof firstProjectSummary?.evaluated_candidate_count !== "number" || firstProjectSummary.evaluated_candidate_count > 50) {
+      throw new Error("SRS discovery did not enforce or report the candidate evaluation limit.");
+    }
+    const selected = structured(await client.callTool({
+      name: "polarion_select_latest_srs",
+      arguments: { candidates: found.candidates, response_format: "json" }
+    }));
+    if (!Array.isArray(selected.selected) || selected.selected.length === 0 || selected.source_revision !== "head") {
+      throw new Error("Latest-stage SRS selection did not return a selected document.");
+    }
+    const firstSelected = selected.selected.find(isRecord);
+    const selectedCandidate = isRecord(firstSelected?.candidate) ? firstSelected.candidate : undefined;
+    srsDiscoverySummary = {
+      project_group_count: projectGroups.count,
+      module_count: projectSummary.module_count,
+      counted_document_count: projectSummary.counted_document_count,
+      counted_work_item_count: projectSummary.work_item_count_for_counted_documents,
+      srs_candidate_count: found.candidate_count,
+      evaluated_candidate_count: firstProjectSummary.evaluated_candidate_count,
+      skipped_document_count: Array.isArray(found.skipped_documents) ? found.skipped_documents.length : 0,
+      selected_vehicle_count: selected.vehicle_count,
+      selected_document_location: selectedCandidate?.document_location,
+      selected_stage: selectedCandidate?.stage,
+      selected_work_item_count: selectedCandidate?.work_item_count,
+      source_revision: selected.source_revision
+    };
+  }
+
   let guardedWritesRejected: Record<string, boolean> | undefined;
   if (projectId) {
     const dummyId = "MCP-NOT-A-REAL-WI";
@@ -431,6 +497,8 @@ try {
         current_user_id_present: true,
         writes_enabled: false,
         accessible_project_count: accessibleProjects.discovered_count,
+        project_group_count: projectGroups.count,
+        srs_discovery: srsDiscoverySummary,
         correctly_confirmed_mutations_rejected_by_read_only_mode: guardedWritesRejected,
         link_roles: linkRoleSummary,
         baselines: baselineSummary,

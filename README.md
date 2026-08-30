@@ -1,13 +1,13 @@
 # Polarion MCP Server
 
 [![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.4.0-22d3ee)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.5.0-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
 这是一个面向需求工程、评审治理和模型追踪场景的私有 Polarion Model Context Protocol（MCP）服务器。安装到 Codex、Claude 或其他兼容 MCP 的 Agent Host 后，用户可以直接用自然语言读取、分析和维护 Polarion 项目内容；服务端通过目标 Polarion 自带的 SOAP Web Services 工作，不抓取网页、不读取浏览器 Cookie，也不绕过 Polarion 账号本身的项目权限和审计机制。
 
-在读取与分析方面，它可以从根项目组递归发现当前账号可读项目，按包含/排除规则返回项目和明确的跳过原因；可以枚举或按 Module 查询条件筛选项目中的 LiveDoc，读取文档、需求和工作项详情，并获取当前用户、项目成员、负责人、评论、审批、附件元数据、字段历史、项目基线、工作流动作和追踪角色。对于离线证据，它既能调用 Polarion 原生 `exportDocumentToPDF` 导出完整 LiveDoc，也能生成包含文档首页、全部工作项和附件清单的确定性 JSON 快照与带 CSP 的离线 HTML，并可选择下载全部既有附件。批量导出支持 dry-run、SHA-256 计划摘要确认、运行清单、数量/容量上限、有限重试和同一 `run_id` 断点续跑。所有文件只写入隔离导出根目录，返回绝对路径、字节数和 SHA-256，同名异内容时拒绝覆盖。
+在读取与分析方面，它可以从根项目组递归发现项目组和当前账号可读项目，汇总项目中的 LiveDoc、工作项数量、最近文档活动和 SRS/SWR 候选；可以按关键词、车型规则、阶段顺序和最小条目数从多个明确项目发现需求文档，再按车型以“阶段、状态、版本、更新时间、条目数、稳定键”确定性选择最新版并解释每个落选原因。它还可以枚举或按 Module 查询条件筛选 LiveDoc，读取文档、需求和工作项详情，并获取当前用户、项目成员、负责人、评论、审批、附件元数据、字段历史、项目基线、工作流动作和追踪角色。对于离线证据，它既能调用 Polarion 原生 `exportDocumentToPDF` 导出完整 LiveDoc，也能生成包含文档首页、全部工作项和附件清单的确定性 JSON 快照与带 CSP 的离线 HTML，并可选择下载全部既有附件。批量导出支持 dry-run、SHA-256 计划摘要确认、运行清单、数量/容量上限、有限重试和同一 `run_id` 断点续跑。所有文件只写入隔离导出根目录，返回绝对路径、字节数和 SHA-256，同名异内容时拒绝覆盖。
 
 在写入与治理方面，它支持在项目级或指定 Polarion LiveDoc 中创建需求、任务等工作项，选择性修改已有工作项的标题、描述、类型和状态，以及在精确确认后删除指定工作项；同时支持新增和解决评论、维护负责人和审批状态、上传更新或删除附件、执行单项或批量工作流，以及建立或解除工作项之间的语义追踪关系。写入是正常业务能力，并非默认关闭；管理员仍可通过只读模式、项目白名单和文档白名单进一步限制部署范围。
 
@@ -21,7 +21,7 @@
 
 ![Polarion MCP 能力全景](docs/images/capability-overview.svg)
 
-上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，34 个工具覆盖项目发现、结构化/批量文档导出、需求治理全生命周期，并通过受控 SOAP 写入与 MATLAB/Simulink 外置追踪形成闭环。只读 Polarion 导出与 Polarion 写操作分开：导出产物受 dry-run 摘要绑定、隔离根目录、路径穿越防护、容量上限、清单续跑、哈希和拒绝冲突覆盖约束；Polarion 写操作继续使用确认、范围、漂移预检和独立回读机制。
+上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，38 个工具覆盖项目层级发现、项目内容摘要、SRS 候选识别与阶段选择、结构化/批量文档导出、需求治理全生命周期，并通过受控 SOAP 写入与 MATLAB/Simulink 外置追踪形成闭环。只读 Polarion 导出与 Polarion 写操作分开：导出产物受 dry-run 摘要绑定、隔离根目录、路径穿越防护、容量上限、清单续跑、哈希和拒绝冲突覆盖约束；Polarion 写操作继续使用确认、范围、漂移预检和独立回读机制。
 
 高频写入场景中，已经支持在指定 Polarion LiveDoc 内创建需求、任务等工作项，选择性修改已有工作项，以及精确确认后删除。基于需求生成测试用例目前为部分支持：Agent 可以生成标题和描述，并按项目已有类型创建普通 `testcase` 工作项；结构化测试步骤、自定义测试字段及需求到用例的一键追踪尚未实现，不能把通用工作项创建当作完整测试用例自动化。
 
@@ -32,7 +32,8 @@
 | 能力组 | 工具 | 说明 |
 |---|---|---|
 | 连接与上下文 | `polarion_status`、`polarion_get_current_user` | 认证、策略和当前审计身份 |
-| 项目发现 | `polarion_list_accessible_projects` | 递归枚举可读项目，并返回筛选和跳过证据 |
+| 项目发现与摘要 | `polarion_list_accessible_projects`、`polarion_list_project_groups`、`polarion_get_project_summary` | 递归枚举项目/项目组，统计 LiveDoc、已计数工作项、最近活动和 SRS 候选，并标明统计是否完整 |
+| SRS 识别与选择 | `polarion_find_srs_documents`、`polarion_select_latest_srs` | 多项目发现 SRS/SWR 候选，按车型和确定性优先级选择最新版，保留跳过、落选与错误证据 |
 | 文档与需求 | `polarion_get_document`、`polarion_list_documents`、`polarion_query_documents`、`polarion_list_document_requirements`、`polarion_get_work_item`、`polarion_query_work_items` | LiveDoc 枚举、条件筛选、文档内容和工作项查询 |
 | 只读导出 | `polarion_export_document_pdf`、`polarion_export_document_snapshot`、`polarion_export_documents_batch`、`polarion_get_attachment` | 原生 PDF、确定性 JSON、离线 HTML、附件资源与可续跑批量清单 |
 | 人员 | `polarion_list_project_users`、`polarion_list_allowed_assignees`、`polarion_manage_work_item_assignee` | 成员检索与负责人维护 |
@@ -46,6 +47,12 @@
 每个 MCP 工具的 description 同时写明“能做什么”和“什么用户诉求下应调用”，并区分容易混淆的相邻工具，帮助 Agent 正确自动选型。完整触发场景见[工具参考](docs/TOOLS.md)。
 
 完整验证边界见 [功能覆盖矩阵](docs/FUNCTIONAL-COVERAGE.md)。
+
+## SRS 候选发现与最新版选择
+
+`polarion_find_srs_documents` 只扫描调用者明确给出的项目集合，使用可配置关键词、阶段顺序、车型匹配规则和最小工作项数量识别候选；结果保留每个项目的扫描范围、截断标记、跳过原因和项目级错误。`polarion_select_latest_srs` 不访问 Polarion，只对候选清单做确定性选择，因此同一输入必然得到同一输出，并逐项解释阶段、状态、版本、更新时间或条目数方面的落选原因。
+
+这两个工具当前明确读取 Polarion `head`。返回值包含 `source_revision: "head"`、`baseline_revision: null` 和基线说明；在尚未提供明确 baseline revision 的情况下，工具不会把当前数据冒充为基线结果。
 
 ## 结构化与批量文档导出
 
@@ -291,7 +298,7 @@ npm run build
 
 ```powershell
 npm test                 # 严格编译 + 单元/契约测试
-npm run smoke            # MCP 协议和 34 个工具清单
+npm run smoke            # MCP 协议和 38 个工具清单
 npm run integration:matlab # 隔离 MATLAB/Simulink/Requirements Toolbox 闭环
 npm audit --omit=dev --registry=https://registry.npmjs.org # 生产依赖漏洞检查
 npm run integration:matlab:matrix                         # R2023b 优先，随后验证 R2025b
