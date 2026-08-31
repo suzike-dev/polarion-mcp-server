@@ -1,17 +1,17 @@
 {
   "name": "polarion-mcp-server",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "private": true,
   "type": "module",
   "description": "A guarded Model Context Protocol server for Polarion SOAP Web Services",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/suzike/polarion-mcp-server.git"
+    "url": "https://github.com/suzike-dev/polarion-mcp-server.git"
   },
-  "homepage": "https://github.com/suzike/polarion-mcp-server#readme",
+  "homepage": "https://github.com/suzike-dev/polarion-mcp-server#readme",
   "bugs": {
-    "url": "https://github.com/suzike/polarion-mcp-server/issues"
+    "url": "https://github.com/suzike-dev/polarion-mcp-server/issues"
   },
   "keywords": [
     "mcp",

@@ -1,7 +1,7 @@
 # Polarion MCP Server
 
-[![CI](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.7.0-22d3ee)](CHANGELOG.md)
+[![CI](https://github.com/suzike-dev/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike-dev/polarion-mcp-server/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/badge/version-1.8.0-22d3ee)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
 
@@ -15,15 +15,15 @@
 
 所有写操作共用一套防误操作机制：必须显式指定项目或 Polarion 页面上下文，提供与目标对象绑定的精确确认值；批量操作使用预览摘要绑定实际执行清单；支持时可提供 `expected_updated` 做写前漂移检查；执行后重新读取目标字段、状态、关系或对象存在性，验证服务器最终结果。凭据不进入仓库或 `config.toml`，Windows 安装流程使用 DPAPI 绑定当前用户加密；升级测试使用隔离临时工作项和临时模型，不拿既有正式需求做写入试验。
 
-对于 MATLAB/Simulink，它提供 Polarion ↔ Simulink 外置追踪桥接：可以给单个工作项维护安全模型导航链接，最多批量处理 100 条映射，也可以根据声明式清单识别需要新增、删除、变更或人工处理的冲突。配套 MATLAB helpers 支持 ReqIF/ReqIFZ 引用需求导入、模型元素 `Implement` 链接、Simulink Test 用例 `Verify` 链接、覆盖审计、清单导出和追踪矩阵；链接保存在外部 `.slmx` 中，避免为了追踪改写正式 `.slx`。集成测试覆盖 MATLAB R2023b 和 R2025b，自动发现时优先 R2023b。
+对于 MATLAB/Simulink，它既提供 Polarion ↔ Simulink 外置追踪桥，也能把一个 LiveDoc 直接整理为 Simulink Requirements 可导入需求包。需求包按 Polarion 大纲计算真实父子关系，不依赖 SOAP 返回顺序；合并工作项描述与 LiveDoc 段间正文，保留安全表格、列表和内嵌图片，并把“真正空正文”和“导入丢失”分开审计。模型、测试、需求集工件分别使用 `implements`、`verifies`、`references` 语义生成确定性追踪清单。配套 MATLAB helpers 可创建隔离 `.slreqx`，建立模型元素 `Implement`、Simulink Test 用例 `Verify` 链接，审计覆盖并生成追踪矩阵；链接保存在外部 `.slmx` 中，避免为了追踪改写正式 `.slx`。
 
-v1.7.0 已补齐三个关键闭环：原生 DOCX 生成与 Open XML 校验；固定 Polarion baseline revision 的历史 LiveDoc 查询和 JSON/HTML/Markdown/DOCX 导出；结构化测试步骤、自定义字段、批量测试用例创建和需求追踪。测试用例写入会先读取项目真实字段定义与链接角色，默认只返回绑定摘要的预检计划，执行时要求相同摘要、精确确认、写入权限和逐项回读。当前仍未实现跨文档知识图谱；由于目标 SOAP 接口无法固定 revision，基线 PDF 和历史附件字节会失败关闭。
+v1.8.0 补齐了“Polarion 文档导出 → Simulink Requirements → 模型/测试追踪”的直接链路。新增专用需求包、内容审计、乱序层级恢复、LiveDoc 片段合并、工作项图片图库、模块级图片显式识别、可选 data URI 内嵌和 MATLAB 导入器。目标 SOAP 仍不能枚举 LiveDoc 模块级 `attachment:` 图片，因此工具不会把工作项附件误报为模块图片；可传入隔离目录中的模块图片恢复清单并逐文件复核 SHA-256，也可启用 `require_complete_images` 在缺图时失败关闭。
 
 > Windows 提供一键安装和 DPAPI 凭据加密。Linux/macOS 可以使用 Node.js 与环境变量手动运行。仓库不包含任何账号、密码、token、cookie、私有服务器地址、项目 ID 或需求正文。
 
 ![Polarion MCP 能力全景](docs/images/capability-overview.svg)
 
-上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，49 个工具覆盖项目发现、SRS 选优、PDF/JSON/HTML/Markdown/DOCX/附件统一导出、历史基线、结构化测试用例、质量门禁、需求治理和 MATLAB/Simulink 外置追踪。导出产物受隔离根目录、容量上限、格式校验、哈希和拒绝冲突覆盖约束；Polarion 写操作使用确认、范围、漂移预检和独立回读机制。
+上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，50 个工具覆盖项目发现、SRS 选优、PDF/JSON/HTML/Markdown/DOCX/附件统一导出、历史基线、结构化测试用例、质量门禁、需求治理、Simulink Requirements 需求包和模型/测试外置追踪。导出产物受隔离根目录、容量上限、格式校验、哈希和拒绝冲突覆盖约束；Polarion 写操作使用确认、范围、漂移预检和独立回读机制。
 
 高频写入场景中，支持在指定 Polarion LiveDoc 内创建、修改或删除工作项；也支持读取真实自定义字段定义、类型安全写入字段，以及批量创建测试用例、用结构化表格保存步骤并自动关联需求。批量创建默认 `execute=false`，正式执行必须通过完整预检并提交摘要绑定的确认串。
 
@@ -37,13 +37,13 @@ v1.7.0 已补齐三个关键闭环：原生 DOCX 生成与 Open XML 校验；固
 | 项目发现与摘要 | `polarion_list_accessible_projects`、`polarion_list_project_groups`、`polarion_get_project_summary` | 递归枚举项目/项目组，统计 LiveDoc、已计数工作项、最近活动和 SRS 候选，并标明统计是否完整 |
 | SRS 识别与选择 | `polarion_find_srs_documents`、`polarion_select_latest_srs` | 多项目发现 SRS/SWR 候选，按车型和确定性优先级选择最新版，保留跳过、落选与错误证据 |
 | 文档与需求 | `polarion_get_document`、`polarion_list_documents`、`polarion_query_documents`、`polarion_list_document_requirements`、`polarion_get_work_item`、`polarion_query_work_items` | LiveDoc 枚举、条件筛选、文档内容和工作项查询 |
-| 只读导出 | `polarion_export_document`、`polarion_export_document_pdf`、`polarion_export_document_snapshot`、`polarion_export_document_markdown`、`polarion_export_document_assets`、`polarion_export_documents_batch`、`polarion_get_attachment` | 统一导出、原生 PDF、确定性 JSON、保真 HTML、Markdown/Obsidian、附件映射与可续跑批量清单 |
+| 只读导出 | `polarion_export_document`、`polarion_export_document_pdf`、`polarion_export_document_snapshot`、`polarion_export_document_markdown`、`polarion_export_document_assets`、`polarion_export_documents_batch`、`polarion_export_simulink_requirements_package`、`polarion_get_attachment` | 统一导出、原生 PDF、确定性 JSON、保真 HTML、Markdown/Obsidian、附件映射、Simulink 需求包与可续跑批量清单 |
 | 人员 | `polarion_list_project_users`、`polarion_list_allowed_assignees`、`polarion_manage_work_item_assignee` | 成员检索与负责人维护 |
 | 评审治理 | `polarion_add_work_item_comment`、`polarion_set_comment_resolved`、`polarion_manage_work_item_approval` | 评论和审批闭环 |
 | 证据与审计 | `polarion_validate_markdown_export`、`polarion_generate_evidence_report`、`polarion_manage_work_item_attachment`、`polarion_get_work_item_history`、`polarion_query_baselines` | Markdown 质量门禁、导出证据报告、附件维护、字段历史和基线 |
 | 工作流 | `polarion_list_work_item_actions`、`polarion_perform_work_item_action`、`polarion_batch_workflow` | 单项及最多 50 项全量预检后批量流转 |
 | 追踪关系 | `polarion_list_link_roles`、`polarion_add_work_item_link`、`polarion_remove_work_item_link` | 工作项间语义追踪 |
-| Simulink | `polarion_manage_simulink_trace`、`polarion_batch_simulink_trace`、`polarion_sync_simulink_trace` + `matlab/*.m` | 单项/批量/声明式同步、ReqIF、模型实现、测试验证和矩阵 |
+| Simulink | `polarion_export_simulink_requirements_package`、`polarion_manage_simulink_trace`、`polarion_batch_simulink_trace`、`polarion_sync_simulink_trace` + `matlab/*.m` | LiveDoc 需求包、`.slreqx` 导入、单项/批量/声明式同步、模型实现、测试验证和矩阵 |
 | 生命周期 | `polarion_create_work_item`、`polarion_update_work_item`、`polarion_delete_work_item` | 创建、选择性修改与删除 |
 
 每个 MCP 工具的 description 同时写明“能做什么”和“什么用户诉求下应调用”，并区分容易混淆的相邻工具，帮助 Agent 正确自动选型。完整触发场景见[工具参考](docs/TOOLS.md)。
@@ -67,6 +67,8 @@ v1.7.0 已补齐三个关键闭环：原生 DOCX 生成与 Open XML 校验；固
 批量能力默认最多 20 个文档，并可显式设置文档数、单文档/总工作项数、附件数、附件总字节数、重试次数和节流间隔。它现已支持 Markdown profile，并为每个成功文档自动生成质量结果和证据报告。只有超时或临时传输错误会自动重试；权限、未找到、超限等错误直接进入清单，避免无意义重放。
 
 ## Simulink 与测试追踪
+
+`polarion_export_simulink_requirements_package` 是需求进入 Simulink 的首选入口。它输出稳定 ID、父项 ID、Polarion 类型、Simulink Requirements 类型、安全富文本、内容来源、图片解析状态以及模型/测试工件追踪清单。`matlab/polarionImportSimulinkRequirementsPackage.m` 只创建新的需求集，目标存在时拒绝覆盖；导入后验证数量、唯一 ID 和全量覆盖。模块级图片不属于 Tracker 工作项附件，目标 SOAP 无法直接枚举时会明确列入 `unresolved_inline_assets`，不会用同名文件猜测成功。
 
 v1.2.1 已实际通过 MATLAB R2023b 与 R2025b MCP、Requirements Toolbox、Simulink Test 和 Simulink Agentic Toolkit 双版本验证；默认优先选择 R2023b。测试为隔离模型元素建立 `Implement` 链接，为隔离 Simulink Test 用例建立 `Verify` 链接，导出可供 MCP 使用的声明式清单，并用 `model_overview`、`model_read` 读取真实隔离模型。正式 `.slx` 和正式需求均未改动。
 
@@ -302,7 +304,7 @@ npm run build
 
 ```powershell
 npm test                 # 严格编译 + 单元/契约测试
-npm run smoke            # MCP 协议和 49 个工具清单
+npm run smoke            # MCP 协议和 50 个工具清单
 npm run integration:matlab # 隔离 MATLAB/Simulink/Requirements Toolbox 闭环
 npm audit --omit=dev --registry=https://registry.npmjs.org # 生产依赖漏洞检查
 npm run integration:matlab:matrix                         # R2023b 优先，随后验证 R2025b

@@ -1,5 +1,20 @@
 # 变更记录
 
+## 1.8.0 - 2026-08-31
+
+### 新增与修复
+
+- 新增 `polarion_export_simulink_requirements_package` 和 `polarionImportSimulinkRequirementsPackage`，形成 LiveDoc → 富文本需求包 → `.slreqx` → 模型/Simulink Test 追踪链路；MCP 工具由 49 个增加到 50 个。
+- 章节父子关系改由最长大纲前缀计算，不再依赖 Polarion 返回顺序；工作项正文与 LiveDoc 段间正文合并，并单独审计真实空正文。
+- 区分工作项附件与 LiveDoc 模块级 `attachment:` 图片，禁止用同名工作项附件误匹配；支持隔离模块图片清单、SHA-256 复核、data URI 内嵌和缺图失败关闭。
+- 追踪清单区分模型、测试和需求集工件，约束 `implements`、`verifies`、`references` 语义并生成稳定摘要。
+
+### 测试闭环
+
+- 88/88 单元与 SOAP 契约测试通过；50 工具 stdio smoke、SVG、安全与 Git 历史扫描通过。
+- BE14 真实只读快照回归：435 条需求、15 条 LiveDoc 正文恢复、257 条有效正文、178 条真实空正文、149 个图片引用、未解析图片 0；真正空的功能需求为 `SPE-686`、`SPE-805`。
+- MATLAB R2023b 独立隔离导入通过：435/435、唯一 ID 435、HMI 父级 `SPE-566`、36 个含图条目、未解析图片 0；Simulink Agentic Toolkit 自检 PASS。本轮未重新执行 R2025b 动态导入。
+
 ## 1.7.0 - 2026-08-30
 
 ### 新增

@@ -43,6 +43,7 @@ try {
     "polarion_export_document_pdf",
     "polarion_export_document_snapshot",
     "polarion_export_documents_batch",
+    "polarion_export_simulink_requirements_package",
     "polarion_find_srs_documents",
     "polarion_generate_evidence_report",
     "polarion_get_attachment",
@@ -87,7 +88,7 @@ try {
     }
     const annotations = tool.annotations;
     if (!annotations) throw new Error(`${tool.name} is missing MCP annotations.`);
-    const createsLocalArtifact = ["polarion_export_document", "polarion_export_document_assets", "polarion_export_document_baseline", "polarion_export_document_docx", "polarion_export_document_markdown", "polarion_export_document_pdf", "polarion_export_document_snapshot", "polarion_export_documents_batch", "polarion_generate_evidence_report", "polarion_get_attachment"].includes(tool.name);
+    const createsLocalArtifact = ["polarion_export_document", "polarion_export_document_assets", "polarion_export_document_baseline", "polarion_export_document_docx", "polarion_export_document_markdown", "polarion_export_document_pdf", "polarion_export_document_snapshot", "polarion_export_documents_batch", "polarion_export_simulink_requirements_package", "polarion_generate_evidence_report", "polarion_get_attachment"].includes(tool.name);
     const isRead = !createsLocalArtifact && !["create", "update", "delete", "add_", "remove_", "set_", "perform_", "manage_", "batch_workflow", "batch_simulink_trace", "sync_simulink_trace"].some((verb) =>
       tool.name.includes(verb)
     );
@@ -114,6 +115,7 @@ try {
   const assetExportTool = tools.tools.find((tool) => tool.name === "polarion_export_document_assets");
   const markdownValidationTool = tools.tools.find((tool) => tool.name === "polarion_validate_markdown_export");
   const evidenceTool = tools.tools.find((tool) => tool.name === "polarion_generate_evidence_report");
+  const simulinkPackageTool = tools.tools.find((tool) => tool.name === "polarion_export_simulink_requirements_package");
   const projectGroupsTool = tools.tools.find((tool) => tool.name === "polarion_list_project_groups");
   const projectSummaryTool = tools.tools.find((tool) => tool.name === "polarion_get_project_summary");
   const srsDiscoveryTool = tools.tools.find((tool) => tool.name === "polarion_find_srs_documents");
@@ -147,6 +149,9 @@ try {
   }
   if (!Object.hasOwn(schemaProperties(markdownValidationTool), "markdown_path") || !Object.hasOwn(schemaProperties(evidenceTool), "artifact_paths")) {
     throw new Error("Markdown validation and evidence tools must expose isolated artifact inputs.");
+  }
+  if (!Object.hasOwn(schemaProperties(simulinkPackageTool), "trace_entries") || !Object.hasOwn(schemaProperties(simulinkPackageTool), "include_attachments")) {
+    throw new Error("Simulink Requirements package export must expose trace entries and bounded attachment controls.");
   }
   const batchArguments = {
     documents: [{ project_id: "SANDBOX", document_location: "Requirements/Test" }],

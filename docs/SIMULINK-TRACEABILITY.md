@@ -1,12 +1,23 @@
 # Polarion 与 Simulink 追踪
 
-本项目提供五层能力：
+本项目提供六层能力：
 
-1. `matlab/polarionLinkSimulink.m` 在 Simulink 侧建立指向 Polarion 工作项的直接链接，并把追踪数据外置保存到 `.slmx`，不改写正式 `.slx`。
-2. `polarion_manage_simulink_trace` 在 Polarion 工作项侧增加或移除 Simulink/测试对象的可导航 URL，并执行独立回读。
-3. `polarion_batch_simulink_trace` 对最多 100 条映射做完整预检、摘要绑定确认和批量回读。
-4. `polarionImportReqIF`、`polarionLinkRequirementArtifacts`、`polarionAuditTraceability` 和 `polarionGenerateTraceabilityMatrix` 提供语义化需求—模型—测试闭环。
-5. `polarionExportTraceManifest` 从真实 Requirements Toolbox 链接源导出期望清单，`polarion_sync_simulink_trace` 对远端当前状态做声明式增量同步。
+1. `polarion_export_simulink_requirements_package` 与 `matlab/polarionImportSimulinkRequirementsPackage.m` 保留 LiveDoc 层级、富文本和图片，创建新的隔离 `.slreqx` 并验证 ID 覆盖。
+2. `matlab/polarionLinkSimulink.m` 在 Simulink 侧建立指向 Polarion 工作项的直接链接，并把追踪数据外置保存到 `.slmx`，不改写正式 `.slx`。
+3. `polarion_manage_simulink_trace` 在 Polarion 工作项侧增加或移除 Simulink/测试对象的可导航 URL，并执行独立回读。
+4. `polarion_batch_simulink_trace` 对最多 100 条映射做完整预检、摘要绑定确认和批量回读。
+5. `polarionImportReqIF`、`polarionLinkRequirementArtifacts`、`polarionAuditTraceability` 和 `polarionGenerateTraceabilityMatrix` 提供语义化需求—模型—测试闭环。
+6. `polarionExportTraceManifest` 从真实 Requirements Toolbox 链接源导出期望清单，`polarion_sync_simulink_trace` 对远端当前状态做声明式增量同步。
+
+## LiveDoc 直接导入
+
+```matlab
+result = polarionImportSimulinkRequirementsPackage( ...
+    "Software-Requirements-simulink-requirements-package.json", ...
+    "BE14_SWR.slreqx");
+```
+
+导入器拒绝覆盖已有需求集，并对条目数量、唯一 ID 和全量覆盖做回读验证。模块级图片不属于 Tracker 工作项附件；若 SOAP 未返回图片字节，需求包会明确记录未解析项，只有提供经 SHA-256 复核的隔离恢复清单后才标记为已解析。
 
 推荐追踪闭环：需求工作项 → 模型元素（Implement）→ 测试（Verify）→ 证据附件。正式批量关联前，先生成映射清单并由人工审核。对于需要 Requirements Toolbox 覆盖率、实现状态和验证状态分析的项目，优先把 Polarion ReqIF/ReqIFZ 导入为“可从外部源更新”的引用需求；直接 URL 链接主要解决点击导航，不等价于完整的 Requirements Toolbox 语义追踪。
 

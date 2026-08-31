@@ -13,6 +13,8 @@ export interface MarkdownAsset {
   bytes: number;
   sha256: string;
   source_uri?: string | undefined;
+  asset_kind?: "work_item_attachment" | "module_attachment" | undefined;
+  data_uri?: string | undefined;
 }
 
 export interface MarkdownQualityReport {

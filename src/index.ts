@@ -34,6 +34,7 @@ import type { SrsCandidate } from "./selection.js";
 import { isSafeManagedTracePrefix, isSafeTraceUrl, normalizeTraceEntries, reconcileTraceEntries, traceBatchDigest, traceSyncDigest, urlMatchesManagedTracePrefix } from "./trace.js";
 import { createTestCaseBatchPlan, renderTestStepsHtml } from "./testcase.js";
 import type { TestCaseDraft } from "./testcase.js";
+import { buildSimulinkRequirementsPackage, createSimulinkTraceManifest } from "./simulink-package.js";
 
 const config = loadConfig();
 const client = new PolarionSoapClient(config);
@@ -805,6 +806,7 @@ export function createServer(): McpServer {
       project_id: input.projectId,
       document_location: input.documentLocation,
       document: result.document,
+      snapshot,
       counts: snapshot.counts,
       artifacts,
       attachment_artifacts: attachmentArtifacts,
@@ -1166,6 +1168,112 @@ export function createServer(): McpServer {
         return { content: [{ type: "text", text: textResult(data, markdown, response_format as ResponseFormat) }], structuredContent: data };
       } catch (error: unknown) {
         return errorResult("文档附件资源导出", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_export_simulink_requirements_package",
+    {
+      title: "导出 Simulink Requirements 需求包",
+      description:
+        "当用户要把 Polarion LiveDoc 的完整需求层级、富文本、图片引用和内容缺口导入 Simulink Requirements，并继续关联模型实现或 Simulink Test 用例时使用；只读取 Polarion，包和审计清单仅写入隔离导出目录。",
+      inputSchema: z.object({
+        location: z.string().min(1).max(500).optional(),
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        output_directory: z.string().min(1).max(500).optional(),
+        include_attachments: z.boolean().default(true),
+        embed_images: z.boolean().default(true).describe("将已取得图片以内嵌 data URI 写入需求包，避免移动 .slreqx 后丢图。"),
+        module_asset_manifest_path: z.string().min(1).max(2000).optional().describe("可选的模块级图片恢复清单；必须位于 POLARION_EXPORT_ROOT 内，且每个图片文件会重新计算 SHA-256。"),
+        require_complete_images: z.boolean().default(false).describe("为 true 时，只要仍有内联图片未取得就拒绝生成包。"),
+        max_work_items: z.number().int().min(1).max(5000).default(2000),
+        max_attachments: z.number().int().min(0).max(2000).default(500),
+        max_attachment_bytes: z.number().int().min(0).max(1_000_000_000).default(250_000_000),
+        trace_entries: z.array(z.object({
+          work_item_id: workItemIdSchema,
+          artifact_type: z.enum(["model", "test", "requirement_set"]),
+          artifact_uri: z.url().max(4000),
+          role: z.enum(["implements", "verifies", "references"]),
+          model_element: z.string().max(2000).optional(),
+          test_id: z.string().max(500).optional(),
+          artifact_sha256: z.string().regex(/^[a-fA-F0-9]{64}$/).optional()
+        }).strict()).max(20_000).default([]),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: localArtifactAnnotations
+    },
+    async ({ location, project_id, polarion_url, output_directory, include_attachments, embed_images, module_asset_manifest_path, require_complete_images, max_work_items, max_attachments, max_attachment_bytes, trace_entries, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const documentLocation = resolveDocumentLocation(config, context, location);
+        const data = await exportDocumentSnapshot({
+          projectId: context.projectId, documentLocation, outputDirectory: output_directory,
+          formats: [], includeAttachments: include_attachments, maxWorkItems: max_work_items,
+          maxAttachments: max_attachments, maxAttachmentBytes: max_attachment_bytes
+        });
+        const packageAssets: MarkdownAsset[] = [];
+        let packageAssetBytes = data.attachment_bytes;
+        for (const asset of data.attachment_artifacts) {
+          let dataUri: string | undefined;
+          if (embed_images && asset.mime_type.startsWith("image/")) {
+            const bytes = await readExportArtifact(config.exportRoot!, asset.path, max_attachment_bytes);
+            dataUri = `data:${asset.mime_type};base64,${bytes.data.toString("base64")}`;
+          }
+          packageAssets.push({ ...asset, asset_kind: "work_item_attachment", ...(dataUri ? { data_uri: dataUri } : {}) });
+        }
+        if (module_asset_manifest_path) {
+          const manifestArtifact = await readExportArtifact(config.exportRoot!, module_asset_manifest_path, 100_000_000);
+          const parsed: unknown = JSON.parse(manifestArtifact.data.toString("utf8"));
+          if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { assets?: unknown }).assets)) throw new Error("module_asset_manifest_path 不是有效的模块级图片清单。");
+          for (const [index, candidate] of (parsed as { assets: unknown[] }).assets.entries()) {
+            if (!candidate || typeof candidate !== "object") throw new Error(`模块级图片清单第 ${index + 1} 项无效。`);
+            const record = candidate as Record<string, unknown>;
+            if (typeof record.path !== "string" || typeof record.file_name !== "string" || typeof record.sha256 !== "string") throw new Error(`模块级图片清单第 ${index + 1} 项缺少 path、file_name 或 sha256。`);
+            const bytes = await readExportArtifact(config.exportRoot!, record.path, max_attachment_bytes);
+            if (packageAssetBytes + bytes.data.byteLength > max_attachment_bytes) throw new Error(`工作项附件与模块级图片累计容量超过上限 ${max_attachment_bytes} 字节。`);
+            packageAssetBytes += bytes.data.byteLength;
+            const actualSha256 = createHash("sha256").update(bytes.data).digest("hex");
+            if (actualSha256.toLowerCase() !== record.sha256.toLowerCase()) throw new Error(`模块级图片哈希不匹配：${record.file_name}`);
+            const mimeType = inferMimeType(record.file_name);
+            packageAssets.push({
+              work_item_id: "", attachment_id: record.file_name, original_file_name: record.file_name,
+              mime_type: mimeType, relative_path: record.path, bytes: bytes.data.byteLength, sha256: actualSha256,
+              asset_kind: "module_attachment", ...(embed_images && mimeType.startsWith("image/") ? { data_uri: `data:${mimeType};base64,${bytes.data.toString("base64")}` } : {})
+            });
+          }
+        }
+        const requirementsPackage = buildSimulinkRequirementsPackage(data.snapshot, packageAssets);
+        if (require_complete_images && requirementsPackage.audit.unresolved_inline_assets.length > 0) {
+          throw new Error(`仍有 ${requirementsPackage.audit.unresolved_inline_assets.length} 个内联图片引用未取得；已按 require_complete_images 拒绝生成不完整需求包。`);
+        }
+        const traceManifest = createSimulinkTraceManifest(context.projectId, trace_entries);
+        const stem = defaultExportName(data.document.title ?? data.document.id ?? "polarion-document", "").replace(/\.$/, "");
+        const packageArtifact = await writeExportArtifact({
+          exportRoot: config.exportRoot!, outputDirectory: output_directory,
+          fileName: defaultExportName(`${stem}-simulink-requirements-package`, "json"),
+          data: Buffer.from(stableJson(requirementsPackage), "utf8"), sourceUri: data.document.uri
+        });
+        const traceArtifact = await writeExportArtifact({
+          exportRoot: config.exportRoot!, outputDirectory: output_directory,
+          fileName: defaultExportName(`${stem}-simulink-trace-manifest`, "json"),
+          data: Buffer.from(stableJson(traceManifest), "utf8"), sourceUri: data.document.uri
+        });
+        const result = {
+          package_artifact: packageArtifact,
+          trace_manifest_artifact: traceArtifact,
+          asset_manifest_artifact: data.asset_manifest_artifact,
+          requirements_count: requirementsPackage.audit.total_work_items,
+          content_nonempty: requirementsPackage.audit.effective_content_nonempty,
+          content_empty: requirementsPackage.audit.effective_content_empty,
+          unresolved_module_assets: requirementsPackage.audit.unresolved_inline_assets.filter((asset) => asset.kind === "module_attachment").length,
+          matlab_importer: "matlab/polarionImportSimulinkRequirementsPackage.m",
+          trace_digest: traceManifest.digest
+        };
+        const markdown = `Simulink Requirements 需求包已生成：${packageArtifact.path}\n\n- 需求条目：${result.requirements_count}\n- 有效正文：${result.content_nonempty}\n- 真空正文：${result.content_empty}\n- 未取得模块级图片：${result.unresolved_module_assets}\n- 追踪清单：${traceArtifact.path}\n- MATLAB 导入器：${result.matlab_importer}`;
+        return { content: [{ type: "text", text: textResult(result, markdown, response_format as ResponseFormat) }], structuredContent: result };
+      } catch (error: unknown) {
+        return errorResult("Simulink Requirements 需求包导出", error);
       }
     }
   );

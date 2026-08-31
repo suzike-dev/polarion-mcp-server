@@ -106,6 +106,12 @@ Returns document ID, title, type, status, location, URI, and update timestamp.
 
 触发场景：用户只需要文档图片和附件资源包，或要为已有 Markdown/HTML 修复本地资源映射时使用。
 
+## `polarion_export_simulink_requirements_package`
+
+读取一个已知 LiveDoc，按最长大纲前缀生成与输入顺序无关的父子关系；合并工作项描述和 LiveDoc 工作项标记之间的补充正文，保留安全表格、列表和图片。输出需求包、内容审计、附件来源和模型/测试/需求集工件追踪清单。工作项图片可内嵌为 data URI；LiveDoc 模块级 `attachment:` 图片必须由显式恢复清单提供，并逐文件复核 SHA-256。`require_complete_images=true` 时存在任何未解析图片即失败关闭。
+
+触发场景：用户要把 Polarion 需求导入 Simulink Requirements、为模型实现和 Simulink Test 用例建立 `Implement`/`Verify` 追踪，或要审计导入前后的层级、富文本、图片和空正文是否一致时使用。
+
 ## `polarion_validate_markdown_export`
 
 读取隔离导出根目录内已有 Markdown，可选结合 JSON 快照取得期望工作项 ID、结合附件映射取得允许的本地资源路径。检查 frontmatter、标题跳级、工作项覆盖率、重复标记、表格错列、缺图、空章节和超长行，返回明确告警与质量得分。它不访问 Polarion，也不写文件。
