@@ -17,7 +17,7 @@ result = polarionImportSimulinkRequirementsPackage( ...
     "BE14_SWR.slreqx");
 ```
 
-导入器拒绝覆盖已有需求集，并对条目数量、唯一 ID 和全量覆盖做回读验证。模块级图片不属于 Tracker 工作项附件；若 SOAP 未返回图片字节，需求包会明确记录未解析项，只有提供经 SHA-256 复核的隔离恢复清单后才标记为已解析。
+导入器拒绝覆盖已有需求集，并对条目数量、唯一 ID 和全量覆盖做回读验证。模块级图片不属于 Tracker 工作项附件；若 SOAP 未返回图片字节，导出工具会生成恢复计划，按文件汇总引用次数、工作项和原始 token，并可附带原生 PDF 作为只读恢复来源。需求包默认失败关闭，只有提供经字节数与 SHA-256 复核的隔离恢复清单后才标记为已解析；显式设置 `require_complete_images=false` 得到的只能视为部分包。
 
 推荐追踪闭环：需求工作项 → 模型元素（Implement）→ 测试（Verify）→ 证据附件。正式批量关联前，先生成映射清单并由人工审核。对于需要 Requirements Toolbox 覆盖率、实现状态和验证状态分析的项目，优先把 Polarion ReqIF/ReqIFZ 导入为“可从外部源更新”的引用需求；直接 URL 链接主要解决点击导航，不等价于完整的 Requirements Toolbox 语义追踪。
 

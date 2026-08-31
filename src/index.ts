@@ -34,7 +34,8 @@ import type { SrsCandidate } from "./selection.js";
 import { isSafeManagedTracePrefix, isSafeTraceUrl, normalizeTraceEntries, reconcileTraceEntries, traceBatchDigest, traceSyncDigest, urlMatchesManagedTracePrefix } from "./trace.js";
 import { createTestCaseBatchPlan, renderTestStepsHtml } from "./testcase.js";
 import type { TestCaseDraft } from "./testcase.js";
-import { buildSimulinkRequirementsPackage, createSimulinkTraceManifest } from "./simulink-package.js";
+import { buildSimulinkRequirementsPackage, createModuleAssetRecoveryPlan, createSimulinkTraceManifest } from "./simulink-package.js";
+import { probeReadCapabilities } from "./capabilities.js";
 
 const config = loadConfig();
 const client = new PolarionSoapClient(config);
@@ -219,6 +220,45 @@ export function createServer(): McpServer {
         };
       } catch (error: unknown) {
         return errorResult("连接检查", error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polarion_probe_read_capabilities",
+    {
+      title: "探测 Polarion 业务读取能力",
+      description:
+        "当用户发现 polarion_status 显示认证成功但项目、LiveDoc、工作项或附件仍读不到，或在导出和 Simulink 导入前要确认真实权限边界时使用；逐项只读探测并区分登录成功与业务操作授权。",
+      inputSchema: z.object({
+        project_id: projectIdSchema,
+        polarion_url: polarionUrlSchema,
+        document_location: z.string().min(1).max(500).optional(),
+        work_item_id: workItemIdSchema.optional(),
+        attachment_id: z.string().min(1).max(500).optional(),
+        probe_attachment_content: z.boolean().default(false).describe("显式启用工作项附件字节读取；默认仅检查工作项和附件元数据。"),
+        max_attachment_bytes: z.number().int().min(1).max(100_000_000).default(10_000_000),
+        response_format: responseFormatSchema
+      }).strict(),
+      annotations: readOnlyAnnotations
+    },
+    async ({ project_id, polarion_url, document_location, work_item_id, attachment_id, probe_attachment_content, max_attachment_bytes, response_format }) => {
+      try {
+        const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
+        const resolvedLocation = document_location ?? (polarion_url ? resolveDocumentLocation(config, context) : undefined);
+        const data = await probeReadCapabilities(client, {
+          projectId: context.projectId,
+          documentLocation: resolvedLocation,
+          workItemId: work_item_id,
+          attachmentId: attachment_id,
+          probeAttachmentContent: probe_attachment_content,
+          maxAttachmentBytes: max_attachment_bytes
+        });
+        const lines = ["# Polarion 业务读取能力", "", `- 总体：${data.overall}`];
+        for (const [name, check] of Object.entries(data.checks)) lines.push(`- ${name}：${check.status} — ${check.message}`);
+        return { content: [{ type: "text", text: textResult(data, lines.join("\n"), response_format as ResponseFormat) }], structuredContent: data };
+      } catch (error: unknown) {
+        return errorResult("业务读取能力探测", error);
       }
     }
   );
@@ -1186,7 +1226,8 @@ export function createServer(): McpServer {
         include_attachments: z.boolean().default(true),
         embed_images: z.boolean().default(true).describe("将已取得图片以内嵌 data URI 写入需求包，避免移动 .slreqx 后丢图。"),
         module_asset_manifest_path: z.string().min(1).max(2000).optional().describe("可选的模块级图片恢复清单；必须位于 POLARION_EXPORT_ROOT 内，且每个图片文件会重新计算 SHA-256。"),
-        require_complete_images: z.boolean().default(false).describe("为 true 时，只要仍有内联图片未取得就拒绝生成包。"),
+        require_complete_images: z.boolean().default(true).describe("只要仍有内联图片未取得就拒绝生成包；显式设为 false 才允许部分包。"),
+        include_native_pdf_for_module_assets: z.boolean().default(true).describe("发现模块级图片缺口时，把 Polarion 原生 PDF 作为隔离恢复来源。"),
         max_work_items: z.number().int().min(1).max(5000).default(2000),
         max_attachments: z.number().int().min(0).max(2000).default(500),
         max_attachment_bytes: z.number().int().min(0).max(1_000_000_000).default(250_000_000),
@@ -1203,13 +1244,13 @@ export function createServer(): McpServer {
       }).strict(),
       annotations: localArtifactAnnotations
     },
-    async ({ location, project_id, polarion_url, output_directory, include_attachments, embed_images, module_asset_manifest_path, require_complete_images, max_work_items, max_attachments, max_attachment_bytes, trace_entries, response_format }) => {
+    async ({ location, project_id, polarion_url, output_directory, include_attachments, embed_images, module_asset_manifest_path, require_complete_images, include_native_pdf_for_module_assets, max_work_items, max_attachments, max_attachment_bytes, trace_entries, response_format }) => {
       try {
         const context = resolvePolarionContext(config, { projectId: project_id, polarionUrl: polarion_url });
         const documentLocation = resolveDocumentLocation(config, context, location);
         const data = await exportDocumentSnapshot({
           projectId: context.projectId, documentLocation, outputDirectory: output_directory,
-          formats: [], includeAttachments: include_attachments, maxWorkItems: max_work_items,
+          formats: include_native_pdf_for_module_assets && !module_asset_manifest_path ? ["pdf"] : [], includeAttachments: include_attachments, maxWorkItems: max_work_items,
           maxAttachments: max_attachments, maxAttachmentBytes: max_attachment_bytes
         });
         const packageAssets: MarkdownAsset[] = [];
@@ -1244,11 +1285,18 @@ export function createServer(): McpServer {
           }
         }
         const requirementsPackage = buildSimulinkRequirementsPackage(data.snapshot, packageAssets);
+        const nativePdf = data.artifacts.find((artifact) => artifact.file_name.toLowerCase().endsWith(".pdf"));
+        const recoveryPlan = createModuleAssetRecoveryPlan(requirementsPackage, nativePdf);
+        const stem = defaultExportName(data.document.title ?? data.document.id ?? "polarion-document", "").replace(/\.$/, "");
+        const recoveryPlanArtifact = await writeExportArtifact({
+          exportRoot: config.exportRoot!, outputDirectory: output_directory,
+          fileName: defaultExportName(`${stem}-module-assets-${recoveryPlan.status}`, "json"),
+          data: Buffer.from(stableJson(recoveryPlan), "utf8"), sourceUri: data.document.uri
+        });
         if (require_complete_images && requirementsPackage.audit.unresolved_inline_assets.length > 0) {
-          throw new Error(`仍有 ${requirementsPackage.audit.unresolved_inline_assets.length} 个内联图片引用未取得；已按 require_complete_images 拒绝生成不完整需求包。`);
+          throw new Error(`仍有 ${requirementsPackage.audit.unresolved_inline_assets.length} 个内联图片引用未取得；已拒绝生成不完整需求包。恢复计划：${recoveryPlanArtifact.path}`);
         }
         const traceManifest = createSimulinkTraceManifest(context.projectId, trace_entries);
-        const stem = defaultExportName(data.document.title ?? data.document.id ?? "polarion-document", "").replace(/\.$/, "");
         const packageArtifact = await writeExportArtifact({
           exportRoot: config.exportRoot!, outputDirectory: output_directory,
           fileName: defaultExportName(`${stem}-simulink-requirements-package`, "json"),
@@ -1263,6 +1311,9 @@ export function createServer(): McpServer {
           package_artifact: packageArtifact,
           trace_manifest_artifact: traceArtifact,
           asset_manifest_artifact: data.asset_manifest_artifact,
+          module_asset_recovery_plan_artifact: recoveryPlanArtifact,
+          module_asset_recovery_status: recoveryPlan.status,
+          native_pdf_artifact: nativePdf,
           requirements_count: requirementsPackage.audit.total_work_items,
           content_nonempty: requirementsPackage.audit.effective_content_nonempty,
           content_empty: requirementsPackage.audit.effective_content_empty,

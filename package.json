@@ -1,6 +1,6 @@
 {
   "name": "polarion-mcp-server",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "type": "module",
   "description": "A guarded Model Context Protocol server for Polarion SOAP Web Services",

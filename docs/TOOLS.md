@@ -24,6 +24,12 @@ Checks WSDL reachability and authenticates when credentials are available. It do
 
 触发场景：排查连接、WSDL、认证或写入策略，或首次操作前确认环境是否可用。
 
+## `polarion_probe_read_capabilities`
+
+逐项只读探测 Tracker WSDL、SOAP 登录、项目元数据、LiveDoc 元数据、工作项和可选工作项附件字节。附件字节读取必须显式设置 `probe_attachment_content=true`，并受 `max_attachment_bytes` 限制。返回值把 `passed`、`failed`、`skipped` 和目标 SOAP 合约的 `unsupported` 分开；LiveDoc 模块级 `attachment:` 图片枚举当前明确为 `unsupported`，不能由登录成功推断为可读。
+
+触发场景：`polarion_status` 已认证但实际项目、需求或附件读不到；大批量导出、Simulink Requirements 导入或自动化运行前需要确认当前账号的真实业务读取边界；或需要区分权限问题与目标 SOAP 合约能力缺口时使用。
+
 ## `polarion_get_document`
 
 Additional field: `location` (optional only when the URL or configured default provides the document location).
@@ -108,7 +114,7 @@ Returns document ID, title, type, status, location, URI, and update timestamp.
 
 ## `polarion_export_simulink_requirements_package`
 
-读取一个已知 LiveDoc，按最长大纲前缀生成与输入顺序无关的父子关系；合并工作项描述和 LiveDoc 工作项标记之间的补充正文，保留安全表格、列表和图片。输出需求包、内容审计、附件来源和模型/测试/需求集工件追踪清单。工作项图片可内嵌为 data URI；LiveDoc 模块级 `attachment:` 图片必须由显式恢复清单提供，并逐文件复核 SHA-256。`require_complete_images=true` 时存在任何未解析图片即失败关闭。
+读取一个已知 LiveDoc，按最长大纲前缀生成与输入顺序无关的父子关系；合并工作项描述和 LiveDoc 工作项标记之间的补充正文，保留安全表格、列表和图片。输出需求包、内容审计、附件来源和模型/测试/需求集工件追踪清单。工作项图片可内嵌为 data URI；LiveDoc 模块级 `attachment:` 图片必须由显式恢复清单提供，并逐文件复核字节数和 SHA-256。`require_complete_images` 默认 `true`，有未解析图片时先写出按文件名分组、列明引用工作项和来源 token 的恢复计划，再拒绝生成不完整包；没有恢复清单时，`include_native_pdf_for_module_assets=true` 会同时导出 Polarion 原生 PDF 作为隔离恢复来源。
 
 触发场景：用户要把 Polarion 需求导入 Simulink Requirements、为模型实现和 Simulink Test 用例建立 `Implement`/`Verify` 追踪，或要审计导入前后的层级、富文本、图片和空正文是否一致时使用。
 

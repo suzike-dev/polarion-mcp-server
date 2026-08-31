@@ -3,6 +3,7 @@ import { sha256Text, stableJson } from "./export.js";
 import { sanitizePolarionHtml } from "./markdown.js";
 import type { MarkdownAsset } from "./markdown.js";
 import { isSafeTraceUrl } from "./trace.js";
+import type { PolarionExportArtifact } from "./types.js";
 
 export type SimulinkArtifactType = "model" | "test" | "requirement_set";
 
@@ -57,6 +58,21 @@ export interface SimulinkTraceArtifactEntry {
   model_element?: string | undefined;
   test_id?: string | undefined;
   artifact_sha256?: string | undefined;
+}
+
+export interface ModuleAssetRecoveryPlan {
+  schema_version: "1.0";
+  status: "no_missing_assets" | "mapping_required";
+  source: SimulinkRequirementsPackage["source"];
+  native_pdf?: PolarionExportArtifact | undefined;
+  expected_assets: Array<{
+    file_name: string;
+    reference_count: number;
+    work_item_ids: string[];
+    source_tokens: string[];
+    module_attachment_path: string;
+  }>;
+  instructions: string[];
 }
 
 function normalizeToken(value: string): string {
@@ -240,4 +256,35 @@ export function createSimulinkTraceManifest(projectId: string, entries: Simulink
     }
   };
   return { ...payload, digest: sha256Text(stableJson(payload)).slice(0, 16) };
+}
+
+export function createModuleAssetRecoveryPlan(
+  requirementsPackage: SimulinkRequirementsPackage,
+  nativePdf?: PolarionExportArtifact
+): ModuleAssetRecoveryPlan {
+  const grouped = new Map<string, InlineAssetReference[]>();
+  for (const reference of requirementsPackage.audit.unresolved_inline_assets.filter((asset) => asset.kind === "module_attachment")) {
+    grouped.set(reference.file_name, [...(grouped.get(reference.file_name) ?? []), reference]);
+  }
+  const project = encodeURIComponent(requirementsPackage.source.project_id);
+  const document = requirementsPackage.source.document_location.split("/").map(encodeURIComponent).join("/");
+  const expectedAssets = [...grouped.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([fileName, references]) => ({
+    file_name: fileName,
+    reference_count: references.length,
+    work_item_ids: [...new Set(references.map((reference) => reference.work_item_id))].sort(),
+    source_tokens: [...new Set(references.map((reference) => reference.source))].sort(),
+    module_attachment_path: `/polarion/module-attachment/${project}/${document}/${encodeURIComponent(fileName)}`
+  }));
+  return {
+    schema_version: "1.0",
+    status: expectedAssets.length === 0 ? "no_missing_assets" : "mapping_required",
+    source: requirementsPackage.source,
+    ...(nativePdf ? { native_pdf: nativePdf } : {}),
+    expected_assets: expectedAssets,
+    instructions: expectedAssets.length === 0 ? ["无需恢复模块级图片。"] : [
+      "从 native_pdf 中只读提取与 expected_assets 对应的图片，输出到隔离目录。",
+      "恢复清单必须记录 file_name、path、bytes 和 sha256；不得仅按同名工作项附件猜测。",
+      "重新调用 Simulink Requirements 需求包工具并传入 module_asset_manifest_path 与 require_complete_images=true。"
+    ]
+  };
 }

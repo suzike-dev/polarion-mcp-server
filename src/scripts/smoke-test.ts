@@ -66,6 +66,7 @@ try {
     "polarion_manage_work_item_assignee",
     "polarion_manage_work_item_attachment",
     "polarion_perform_work_item_action",
+    "polarion_probe_read_capabilities",
     "polarion_query_baselines",
     "polarion_query_documents",
     "polarion_query_documents_baseline",
@@ -120,6 +121,7 @@ try {
   const projectSummaryTool = tools.tools.find((tool) => tool.name === "polarion_get_project_summary");
   const srsDiscoveryTool = tools.tools.find((tool) => tool.name === "polarion_find_srs_documents");
   const srsSelectionTool = tools.tools.find((tool) => tool.name === "polarion_select_latest_srs");
+  const capabilityProbeTool = tools.tools.find((tool) => tool.name === "polarion_probe_read_capabilities");
   if (!Object.hasOwn(schemaProperties(queryTool), "offset")) {
     throw new Error("polarion_query_work_items must expose offset pagination.");
   }
@@ -150,8 +152,11 @@ try {
   if (!Object.hasOwn(schemaProperties(markdownValidationTool), "markdown_path") || !Object.hasOwn(schemaProperties(evidenceTool), "artifact_paths")) {
     throw new Error("Markdown validation and evidence tools must expose isolated artifact inputs.");
   }
-  if (!Object.hasOwn(schemaProperties(simulinkPackageTool), "trace_entries") || !Object.hasOwn(schemaProperties(simulinkPackageTool), "include_attachments")) {
+  if (!Object.hasOwn(schemaProperties(simulinkPackageTool), "trace_entries") || !Object.hasOwn(schemaProperties(simulinkPackageTool), "include_attachments") || !Object.hasOwn(schemaProperties(simulinkPackageTool), "include_native_pdf_for_module_assets")) {
     throw new Error("Simulink Requirements package export must expose trace entries and bounded attachment controls.");
+  }
+  if (!Object.hasOwn(schemaProperties(capabilityProbeTool), "probe_attachment_content") || !Object.hasOwn(schemaProperties(capabilityProbeTool), "max_attachment_bytes")) {
+    throw new Error("Read capability probe must expose explicit and bounded attachment-content probing.");
   }
   const batchArguments = {
     documents: [{ project_id: "SANDBOX", document_location: "Requirements/Test" }],

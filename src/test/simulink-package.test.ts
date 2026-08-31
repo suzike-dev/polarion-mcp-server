@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildSimulinkRequirementsPackage, createSimulinkTraceManifest } from "../simulink-package.js";
+import { buildSimulinkRequirementsPackage, createModuleAssetRecoveryPlan, createSimulinkTraceManifest } from "../simulink-package.js";
 import type { SimulinkTraceArtifactEntry } from "../simulink-package.js";
 import type { DocumentSnapshot } from "../export.js";
 
@@ -100,4 +100,22 @@ test("trace manifest rejects executable navigation URLs and invalid artifact rol
   assert.throws(() => createSimulinkTraceManifest("P1", [{
     work_item_id: "REQ-1", artifact_type: "test", artifact_uri: "https://example.test/test/TC-1", role: "implements"
   }]), /测试工件必须使用 verifies/);
+});
+
+test("module asset recovery plan groups duplicate references and points to the native PDF", () => {
+  const requirementsPackage = buildSimulinkRequirementsPackage(snapshot(), []);
+  requirementsPackage.audit.unresolved_inline_assets.push({
+    work_item_id: "REQ-4", kind: "module_attachment", source: "attachment:diagram.png",
+    file_name: "diagram.png", resolved: false
+  });
+  const plan = createModuleAssetRecoveryPlan(requirementsPackage, {
+    path: "C:/isolated/document.pdf", file_name: "document.pdf", bytes: 100,
+    sha256: "3".repeat(64), reused: false
+  });
+  assert.equal(plan.status, "mapping_required");
+  assert.equal(plan.expected_assets.length, 1);
+  assert.equal(plan.expected_assets[0]?.reference_count, 2);
+  assert.deepEqual(plan.expected_assets[0]?.work_item_ids, ["REQ-31", "REQ-4"]);
+  assert.match(plan.expected_assets[0]?.module_attachment_path ?? "", /module-attachment\/P1\/Design\/SWR\/diagram\.png/);
+  assert.equal(plan.native_pdf?.sha256, "3".repeat(64));
 });

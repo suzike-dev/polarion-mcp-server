@@ -25,6 +25,7 @@ const documentLocation = process.env.POLARION_TEST_DOCUMENT_LOCATION?.trim();
 const workItemId = process.env.POLARION_TEST_WORK_ITEM_ID?.trim();
 const isolatedRun = `secure-${Date.now()}`;
 const includeDocumentAttachments = process.env.POLARION_TEST_INCLUDE_DOCUMENT_ATTACHMENTS === "true";
+const moduleAssetManifestPath = process.env.POLARION_TEST_MODULE_ASSET_MANIFEST?.trim();
 const wrapper = fileURLToPath(new URL("../../scripts/start-secure.ps1", import.meta.url));
 const childEnv: Record<string, string> = {};
 for (const [key, value] of Object.entries(process.env)) {
@@ -59,6 +60,29 @@ try {
   }
   if (status.writes_enabled !== false) {
     throw new Error("Read-only integration test requires POLARION_WRITES_ENABLED=false.");
+  }
+  let capabilityProbeSummary: UnknownRecord | undefined;
+  if (projectId) {
+    const probe = structured(await client.callTool({
+      name: "polarion_probe_read_capabilities",
+      arguments: {
+        project_id: projectId,
+        ...(documentLocation ? { document_location: documentLocation } : {}),
+        ...(workItemId ? { work_item_id: workItemId } : {}),
+        probe_attachment_content: false,
+        max_attachment_bytes: 10_000_000,
+        response_format: "json"
+      }
+    }, { timeout: 120_000 }));
+    if (!isRecord(probe.checks)) throw new Error("Read capability probe did not return per-operation checks.");
+    capabilityProbeSummary = {
+      overall: probe.overall,
+      soap_authentication: isRecord(probe.checks.soap_authentication) ? probe.checks.soap_authentication.status : "missing",
+      project_read: isRecord(probe.checks.project_read) ? probe.checks.project_read.status : "missing",
+      document_read: isRecord(probe.checks.document_read) ? probe.checks.document_read.status : "missing",
+      work_item_read: isRecord(probe.checks.work_item_read) ? probe.checks.work_item_read.status : "missing",
+      module_attachment_download: isRecord(probe.checks.module_attachment_download) ? probe.checks.module_attachment_download.status : "missing"
+    };
   }
   const currentUser = structured(
     await client.callTool({ name: "polarion_get_current_user", arguments: { response_format: "json" } })
@@ -570,6 +594,40 @@ try {
     }
   }
 
+  let simulinkPackageSummary: UnknownRecord | undefined;
+  if (projectId && documentLocation && moduleAssetManifestPath) {
+    const packageResult = structured(await client.callTool({
+      name: "polarion_export_simulink_requirements_package",
+      arguments: {
+        project_id: projectId,
+        location: documentLocation,
+        output_directory: `${isolatedRun}/simulink-package`,
+        include_attachments: true,
+        embed_images: true,
+        module_asset_manifest_path: moduleAssetManifestPath,
+        require_complete_images: true,
+        include_native_pdf_for_module_assets: false,
+        max_work_items: 2000,
+        max_attachments: 500,
+        max_attachment_bytes: 250_000_000,
+        trace_entries: [],
+        response_format: "json"
+      }
+    }, { timeout: 600_000 }));
+    if (packageResult.requirements_count !== 435 || packageResult.unresolved_module_assets !== 0 || packageResult.module_asset_recovery_status !== "no_missing_assets") {
+      throw new Error("Simulink Requirements package live validation did not close requirement or module-image coverage.");
+    }
+    simulinkPackageSummary = {
+      requirements_count: packageResult.requirements_count,
+      content_nonempty: packageResult.content_nonempty,
+      content_empty: packageResult.content_empty,
+      unresolved_module_assets: packageResult.unresolved_module_assets,
+      module_asset_recovery_status: packageResult.module_asset_recovery_status,
+      package_sha256_present: isRecord(packageResult.package_artifact) && typeof packageResult.package_artifact.sha256 === "string",
+      trace_digest_present: typeof packageResult.trace_digest === "string"
+    };
+  }
+
   process.stdout.write(
     `${JSON.stringify(
       {
@@ -578,6 +636,7 @@ try {
         writes_enabled: false,
         accessible_project_count: accessibleProjects.discovered_count,
         project_group_count: projectGroups.count,
+        capability_probe: capabilityProbeSummary,
         srs_discovery: srsDiscoverySummary,
         correctly_confirmed_mutations_rejected_by_read_only_mode: guardedWritesRejected,
         link_roles: linkRoleSummary,
@@ -585,6 +644,7 @@ try {
         document: documentSummary,
         work_item: workItemSummary
         ,attachment_read: attachmentReadSummary
+        ,simulink_requirements_package: simulinkPackageSummary
       },
       null,
       2
