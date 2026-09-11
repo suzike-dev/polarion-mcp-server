@@ -516,10 +516,29 @@ function cookiePairs(headers: Headers): string | undefined {
   return pairs.length > 0 ? pairs.join("; ") : undefined;
 }
 
+/** A fault returned by the Polarion SOAP server itself, as opposed to a transport error or timeout. */
+class SoapFaultError extends Error {
+  public constructor(message: string) {
+    super(message);
+    this.name = "SoapFaultError";
+  }
+}
+
+// Polarion drops idle SOAP sessions on the server; calls that still carry the old session get this fault.
+function isSessionExpiredFault(error: unknown): error is SoapFaultError {
+  return error instanceof SoapFaultError && /^not authorized\b/i.test(error.message);
+}
+
+// Credentials are read once at startup, so a rejected login cannot start succeeding later in the same process.
+function isLoginRejectedFault(error: unknown): error is SoapFaultError {
+  return error instanceof SoapFaultError && /AuthenticationFailed/i.test(error.message);
+}
+
 export class PolarionSoapClient {
-  private sessionId?: string;
-  private cookie?: string;
+  private sessionId: string | undefined;
+  private cookie: string | undefined;
   private authenticated = false;
+  private loginRejection?: string;
 
   public constructor(
     private readonly config: PolarionConfig,
@@ -538,6 +557,27 @@ export class PolarionSoapClient {
     operation: string,
     body: string,
     includeSession = true
+  ): Promise<string> {
+    try {
+      return await this.sendRequest(service, namespace, operation, body, includeSession);
+    } catch (error: unknown) {
+      if (!includeSession || !this.authenticated || !isSessionExpiredFault(error)) throw error;
+      // The server expired our session: log in once more and replay this request once.
+      // A second failure, including a rejected login, is reported as-is instead of being retried.
+      this.authenticated = false;
+      this.sessionId = undefined;
+      this.cookie = undefined;
+      await this.authenticate();
+      return await this.sendRequest(service, namespace, operation, body, includeSession);
+    }
+  }
+
+  private async sendRequest(
+    service: "SessionWebService" | "TrackerWebService" | "ProjectWebService",
+    namespace: string,
+    operation: string,
+    body: string,
+    includeSession: boolean
   ): Promise<string> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
@@ -594,7 +634,7 @@ export class PolarionSoapClient {
       }
       const parsed = parser.parse(xml) as unknown;
       const fault = extractFault(parsed);
-      if (fault) throw new Error(fault);
+      if (fault) throw new SoapFaultError(fault);
       if (!response.ok) throw new Error(`Polarion returned HTTP ${response.status}.`);
 
       const responseSessionId = stringValue(findFirstByKey(parsed, "sessionID"));
@@ -607,7 +647,8 @@ export class PolarionSoapClient {
       if (error instanceof Error && error.name === "AbortError") {
         throw new Error(`Polarion request timed out after ${this.config.timeoutMs} ms.`);
       }
-      throw new Error(sanitizeError(message, this.config, [this.sessionId ?? "", this.cookie ?? ""]));
+      const sanitized = sanitizeError(message, this.config, [this.sessionId ?? "", this.cookie ?? ""]);
+      throw error instanceof SoapFaultError ? new SoapFaultError(sanitized) : new Error(sanitized);
     } finally {
       clearTimeout(timer);
     }
@@ -615,6 +656,12 @@ export class PolarionSoapClient {
 
   public async authenticate(): Promise<void> {
     if (this.authenticated) return;
+    if (this.loginRejection) {
+      throw new Error(
+        `${this.loginRejection} Automatic login is paused for this server process to avoid locking the account; ` +
+          "fix the credentials and restart the MCP server."
+      );
+    }
     if (!credentialsConfigured(this.config)) {
       throw new Error(
         this.config.authMode === "password"
@@ -634,13 +681,18 @@ export class PolarionSoapClient {
       body = `<svc:userName>${escapeXml(this.config.username ?? "")}</svc:userName>` +
         `<svc:password>${escapeXml(this.config.password ?? "")}</svc:password>`;
     }
-    await this.request(
-      "SessionWebService",
-      SESSION_SERVICE_NAMESPACE,
-      operation,
-      body,
-      false
-    );
+    try {
+      await this.request(
+        "SessionWebService",
+        SESSION_SERVICE_NAMESPACE,
+        operation,
+        body,
+        false
+      );
+    } catch (error: unknown) {
+      if (isLoginRejectedFault(error)) this.loginRejection = error.message;
+      throw error;
+    }
     if (!this.sessionId) {
       throw new Error("Polarion accepted the login request but did not return a SOAP session ID.");
     }

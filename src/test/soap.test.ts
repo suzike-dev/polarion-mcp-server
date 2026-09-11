@@ -205,3 +205,93 @@ test("queryWorkItemsPage returns the server count and the requested result windo
   assert.match(requests[1] ?? "", /<svc:getWorkItemsCount>/);
   assert.match(requests[2] ?? "", /<svc:resultsLimit>4<\/svc:resultsLimit>/);
 });
+
+function soapFault(message: string): Response {
+  return new Response(
+    `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><soapenv:Fault><faultcode>soapenv:Server.userException</faultcode><faultstring>${message}</faultstring></soapenv:Fault></soapenv:Body></soapenv:Envelope>`,
+    { status: 500 }
+  );
+}
+
+function loginResponse(sessionId: string): Response {
+  return new Response(
+    `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Header><sessionID xmlns="http://ws.polarion.com/session">${sessionId}</sessionID></soapenv:Header><soapenv:Body><logInResponse/></soapenv:Body></soapenv:Envelope>`,
+    { status: 200, headers: { "set-cookie": `JSESSIONID=cookie-${sessionId}; Path=/; HttpOnly` } }
+  );
+}
+
+function workItemResponse(id: string): Response {
+  return new Response(
+    `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><getWorkItemByIdResponse><getWorkItemByIdReturn><id>${id}</id></getWorkItemByIdReturn></getWorkItemByIdResponse></soapenv:Body></soapenv:Envelope>`,
+    { status: 200 }
+  );
+}
+
+function scriptedClient(responses: Response[]): {
+  client: PolarionSoapClient;
+  requests: Array<{ url: string; headers: Headers; body: string }>;
+} {
+  const requests: Array<{ url: string; headers: Headers; body: string }> = [];
+  const fakeFetch: typeof fetch = async (input, init) => {
+    requests.push({ url: String(input), headers: new Headers(init?.headers), body: String(init?.body ?? "") });
+    const next = responses.shift();
+    if (!next) throw new Error("No fake response available.");
+    return next;
+  };
+  const client = new PolarionSoapClient(
+    {
+      baseUrl: "https://polarion.example/polarion",
+      projectId: "PROJECT",
+      defaultDocumentLocation: "Design/SWR",
+      authMode: "password",
+      username: "reader",
+      password: "secret",
+      timeoutMs: 5000
+    },
+    fakeFetch
+  );
+  return { client, requests };
+}
+
+test("client logs in again once when the server has expired the SOAP session", async () => {
+  const { client, requests } = scriptedClient([
+    loginResponse("first"),
+    workItemResponse("SWE-1"),
+    soapFault("Not authorized."),
+    loginResponse("second"),
+    workItemResponse("SWE-2")
+  ]);
+
+  assert.equal((await client.getWorkItem("PROJECT", "SWE-1")).id, "SWE-1");
+  assert.equal((await client.getWorkItem("PROJECT", "SWE-2")).id, "SWE-2");
+
+  assert.equal(requests.length, 5);
+  assert.match(requests[2]?.body ?? "", /sessionID[^>]*>first</);
+  assert.match(requests[3]?.url ?? "", /SessionWebService$/);
+  assert.match(requests[4]?.body ?? "", /sessionID[^>]*>second</);
+  assert.match(requests[4]?.headers.get("cookie") ?? "", /JSESSIONID=cookie-second/);
+});
+
+test("client replays an expired-session request only once", async () => {
+  const { client, requests } = scriptedClient([
+    loginResponse("first"),
+    soapFault("Not authorized."),
+    loginResponse("second"),
+    soapFault("Not authorized.")
+  ]);
+
+  await assert.rejects(client.getWorkItem("PROJECT", "SWE-1"), /Not authorized/);
+  assert.equal(requests.length, 4);
+});
+
+test("client stops logging in after Polarion rejects the credentials", async () => {
+  const { client, requests } = scriptedClient([
+    loginResponse("first"),
+    soapFault("Not authorized."),
+    soapFault("com.polarion.core.util.exceptions.AuthenticationFailedException: Invalid user name or password.")
+  ]);
+
+  await assert.rejects(client.getWorkItem("PROJECT", "SWE-1"), /AuthenticationFailedException/);
+  await assert.rejects(client.getWorkItem("PROJECT", "SWE-1"), /Automatic login is paused/);
+  assert.equal(requests.length, 3);
+});
