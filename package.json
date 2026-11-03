@@ -61,7 +61,7 @@
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/server": "2.4.0",
     "docx": "9.7.1",
-    "fast-xml-parser": "5.11.0",
+    "fast-xml-parser": "5.11.1",
     "fflate": "0.8.3",
     "htmlparser2": "8.0.2",
     "sanitize-html": "2.18.1",
