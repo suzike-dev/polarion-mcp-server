@@ -49,6 +49,8 @@ test("batch plan is stable across input order and rejects duplicate documents", 
     { project_id: "P1", document_location: "A" }, { project_id: "P2", document_location: "B" }
   ] });
   assert.equal(left.digest, right.digest);
+  assert.notEqual(createBatchPlan({ ...left.plan, instance: "https://one.example/polarion", includeAttachments: false }).digest,
+    createBatchPlan({ ...left.plan, instance: "https://two.example/polarion", includeAttachments: false }).digest);
   assert.deepEqual(left.plan.documents.map((item) => item.project_id), ["P1", "P2"]);
   assert.notEqual(left.digest, createBatchPlan({ formats: ["html", "json"], includeAttachments: false, limits, execution: { ...execution, continue_on_error: false }, documents: [
     { project_id: "P1", document_location: "A" }, { project_id: "P2", document_location: "B" }

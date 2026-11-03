@@ -255,6 +255,9 @@ export interface PolarionWorkItem {
 }
 
 export interface PolarionDocument {
+  structure_link_role?: string | undefined;
+  links_from_parent_to_child?: boolean | undefined;
+  unresolvable?: boolean | undefined;
   id?: string | undefined;
   title?: string | undefined;
   type?: string | undefined;

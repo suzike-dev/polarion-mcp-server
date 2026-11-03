@@ -1,8 +1,19 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 
-const root = new URL("../", import.meta.url).pathname.replace(/^\/(.:)/, "$1");
-const ignored = new Set([".git", "node_modules", "dist", "coverage"]);
+const root = fileURLToPath(new URL("../", import.meta.url));
+const ignored = new Set([".git", "node_modules", "coverage", "work", "tmp", "temp"]);
+// Scan the release sources, including untracked additions, but not ignored local evidence.
+// Extracted release archives have no Git metadata: scan their entire payload instead.
+let sourcePaths;
+try {
+  await stat(join(root, ".git"));
+  sourcePaths = new Set(execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean));
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+}
 const textExtensions = new Set([".ts", ".js", ".mjs", ".m", ".json", ".md", ".yml", ".yaml", ".ps1", ".toml", ".svg", ".example", ""]);
 const findings = [];
 
@@ -10,6 +21,8 @@ async function walk(directory) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (ignored.has(entry.name)) continue;
     const path = join(directory, entry.name);
+    const relativePath = relative(root, path).replaceAll("\\", "/");
+    if (sourcePaths && !sourcePaths.has(relativePath) && ![...sourcePaths].some((source) => source.startsWith(`${relativePath}/`))) continue;
     if (entry.isDirectory()) {
       await walk(path);
       continue;

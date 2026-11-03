@@ -27,14 +27,14 @@ $node = Get-Command node -ErrorAction SilentlyContinue
 $npm = Get-Command npm -ErrorAction SilentlyContinue
 $codex = Get-Command codex -ErrorAction SilentlyContinue
 if (-not $node -or -not $npm) {
-    throw 'Node.js 20+ and npm are required. Install Node.js, reopen PowerShell, and rerun this installer.'
+    throw 'Node.js 22.12+ and npm are required. Install Node.js, reopen PowerShell, and rerun this installer.'
 }
 if (-not $codex) {
     throw 'Codex CLI is required for automatic registration. Install or update Codex, then rerun this installer.'
 }
-$nodeMajor = [int]((& $node.Source --version).TrimStart('v').Split('.')[0])
-if ($nodeMajor -lt 20) {
-    throw "Node.js 20+ is required; detected $(& $node.Source --version)."
+$nodeVersion = [Version]((& $node.Source --version).TrimStart('v'))
+if ($nodeVersion -lt [Version]'22.12.0') {
+    throw "Node.js 22.12+ is required; detected $nodeVersion."
 }
 
 if (-not $BaseUrl) {
@@ -45,8 +45,19 @@ if (-not [Uri]::IsWellFormedUriString($BaseUrl, [UriKind]::Absolute)) {
     throw 'BaseUrl must be an absolute HTTP(S) URL.'
 }
 $baseUri = [Uri]$BaseUrl
+if ($baseUri.Scheme -notin @('http', 'https') -or $baseUri.UserInfo -or $baseUri.Query -or $baseUri.Fragment) {
+    throw 'BaseUrl must be an HTTP(S) portal URL without credentials, query parameters, or a fragment.'
+}
 if ($baseUri.Scheme -ne 'https' -and $baseUri.Host -notin @('localhost', '127.0.0.1')) {
     throw 'Use HTTPS for non-local Polarion servers.'
+}
+if ($ExportRoot) {
+    # .NET Framework / Windows PowerShell 5.1 has no IsPathFullyQualified.
+    # Reject drive-relative C:folder and root-relative \folder as well.
+    if ($ExportRoot -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+(?:[\\/]|$))') {
+        throw 'ExportRoot must be an absolute path.'
+    }
+    $ExportRoot = [IO.Path]::GetFullPath($ExportRoot)
 }
 
 if (-not $SkipBuild) {
@@ -100,10 +111,7 @@ if ($DefaultDocumentLocation) {
     $arguments += @('--env', "POLARION_DOCUMENT_LOCATION=$DefaultDocumentLocation")
 }
 if ($ExportRoot) {
-    if (-not [IO.Path]::IsPathFullyQualified($ExportRoot)) {
-        throw 'ExportRoot must be an absolute path.'
-    }
-    $arguments += @('--env', "POLARION_EXPORT_ROOT=$([IO.Path]::GetFullPath($ExportRoot))")
+    $arguments += @('--env', "POLARION_EXPORT_ROOT=$ExportRoot")
 }
 $arguments += @(
     '--', $powershellExe,

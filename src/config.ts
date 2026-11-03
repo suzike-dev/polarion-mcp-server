@@ -17,6 +17,9 @@ function csvEnv(name: string): string[] {
 function normalizeBaseUrl(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
   const parsed = new URL(trimmed);
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error("POLARION_BASE_URL must be a portal URL without credentials, query parameters, or a fragment.");
+  }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error("POLARION_BASE_URL must use HTTPS, or HTTP for local development only.");
   }

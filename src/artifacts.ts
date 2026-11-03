@@ -1,8 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { link, mkdir, readFile, readdir, realpath, stat, unlink, writeFile } from "node:fs/promises";
-import { basename, isAbsolute, relative, resolve } from "node:path";
+import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import type { PolarionExportArtifact } from "./types.js";
 import type { BatchManifest } from "./export.js";
+
+export class ArtifactSizeLimitError extends Error {
+  constructor(public readonly actualBytes: number, public readonly maxBytes: number) {
+    super(`导出产物 ${actualBytes} 字节超过读取上限 ${maxBytes} 字节。`);
+  }
+}
 
 function inside(root: string, candidate: string): boolean {
   const relation = relative(root, candidate);
@@ -25,9 +31,16 @@ export async function resolveExportDirectory(exportRoot: string, outputDirectory
   if (!inside(configuredRoot, configuredDirectory)) throw new Error("output_directory 不能离开隔离导出根目录。");
   await mkdir(configuredRoot, { recursive: true });
   const root = await realpath(configuredRoot);
-  await mkdir(configuredDirectory, { recursive: true });
-  const directory = await realpath(configuredDirectory);
-  if (!inside(root, directory)) throw new Error("output_directory 通过符号链接离开了隔离导出根目录。");
+  let directory = root;
+  // Check each existing parent before creating descendants; a junction must not
+  // cause even empty checkpoint directories to be created outside the root.
+  for (const segment of relative(configuredRoot, configuredDirectory).split(sep).filter(Boolean)) {
+    const candidate = resolve(directory, segment);
+    try { await mkdir(candidate); }
+    catch (error: unknown) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    directory = await realpath(candidate);
+    if (!inside(root, directory)) throw new Error("output_directory 通过符号链接离开了隔离导出根目录。");
+  }
   return { root, directory };
 }
 
@@ -43,8 +56,15 @@ export async function writeExportArtifact(input: {
   const target = resolve(directory, fileName);
   if (!inside(root, target)) throw new Error("导出目标不能离开隔离导出根目录。");
   const sha256 = createHash("sha256").update(input.data).digest("hex");
+  const readExisting = async () => {
+    try { return (await readExportArtifact(root, target, input.data.byteLength)).data; }
+    catch (error) {
+      if (error instanceof ArtifactSizeLimitError) throw new Error(`导出目标已存在且内容不同，拒绝覆盖：${target}`);
+      throw error;
+    }
+  };
   try {
-    const existing = await readFile(target);
+    const existing = await readExisting();
     const existingHash = createHash("sha256").update(existing).digest("hex");
     if (existingHash !== sha256) {
       throw new Error(`导出目标已存在且内容不同，拒绝覆盖：${target}`);
@@ -68,7 +88,7 @@ export async function writeExportArtifact(input: {
       await link(temporary, target);
     } catch (error: unknown) {
       if (error instanceof Error && "code" in error && error.code === "EEXIST") {
-        const existing = await readFile(target);
+        const existing = await readExisting();
         const existingHash = createHash("sha256").update(existing).digest("hex");
         if (existingHash === sha256) {
           return {
@@ -98,20 +118,31 @@ export async function writeExportArtifact(input: {
 }
 
 export async function readExportArtifact(exportRoot: string, artifactPath: string, maxBytes = 100_000_000): Promise<{ path: string; data: Buffer; updated_at: string }> {
-  const root = await realpath(resolve(exportRoot));
+  const configuredRoot = resolve(exportRoot);
+  const root = await realpath(configuredRoot);
   const candidate = isAbsolute(artifactPath) ? resolve(artifactPath) : resolve(root, artifactPath);
-  if (!inside(root, candidate)) throw new Error("只能读取隔离导出根目录中的产物。");
+  if (!inside(root, candidate) && !inside(configuredRoot, candidate)) throw new Error("只能读取隔离导出根目录中的产物。");
   const actual = await realpath(candidate);
   if (!inside(root, actual)) throw new Error("导出产物通过符号链接离开了隔离导出根目录。");
   const metadata = await stat(actual);
   if (!metadata.isFile()) throw new Error("目标导出产物不是普通文件。");
-  if (metadata.size > maxBytes) throw new Error(`导出产物 ${metadata.size} 字节超过读取上限 ${maxBytes} 字节。`);
+  if (metadata.size > maxBytes) throw new ArtifactSizeLimitError(metadata.size, maxBytes);
   return { path: actual, data: await readFile(actual), updated_at: metadata.mtime.toISOString() };
 }
 
 export async function loadLatestBatchManifest(exportRoot: string, runId: string): Promise<BatchManifest | undefined> {
   const safeRunId = safeArtifactName(runId);
-  const { root, directory } = await resolveExportDirectory(exportRoot, safeRunId);
+  if (safeRunId !== runId) throw new Error("Invalid run_id.");
+  let root: string;
+  let directory: string;
+  try {
+    root = await realpath(resolve(exportRoot));
+    directory = await realpath(resolve(root, safeRunId));
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  if (!inside(root, directory)) throw new Error("批量目录通过符号链接离开了隔离导出根目录。");
   const names = (await readdir(directory))
     .filter((name) => name === "manifest.json" || /^manifest-\d{6}\.json$/.test(name))
     .sort();
@@ -120,7 +151,7 @@ export async function loadLatestBatchManifest(exportRoot: string, runId: string)
   const path = resolve(directory, selected);
   const actual = await realpath(path);
   if (!inside(root, actual)) throw new Error("批量清单通过符号链接离开了隔离导出根目录。");
-  const parsed: unknown = JSON.parse(await readFile(actual, "utf8"));
+  const parsed: unknown = JSON.parse((await readExportArtifact(root, actual, 10_000_000)).data.toString("utf8"));
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("批量清单格式无效。");
   const manifest = parsed as Partial<BatchManifest>;
   if (manifest.schema_version !== "1.0" || manifest.run_id !== runId || typeof manifest.request_digest !== "string" || !Array.isArray(manifest.entries)) {
