@@ -30,11 +30,16 @@ try {
   const expected = [
     "polarion_add_work_item_comment",
     "polarion_add_work_item_link",
+    "polarion_analyze_requirement_impact",
     "polarion_batch_simulink_trace",
     "polarion_batch_workflow",
+    "polarion_cancel_export",
+    "polarion_compare_document_snapshots",
     "polarion_create_testcases_batch",
     "polarion_create_work_item",
     "polarion_delete_work_item",
+    "polarion_diagnose",
+    "polarion_edit_complex_table",
     "polarion_export_document",
     "polarion_export_document_assets",
     "polarion_export_document_baseline",
@@ -44,14 +49,19 @@ try {
     "polarion_export_document_snapshot",
     "polarion_export_documents_batch",
     "polarion_export_simulink_requirements_package",
+    "polarion_export_table_xlsx",
     "polarion_find_srs_documents",
     "polarion_generate_evidence_report",
     "polarion_get_attachment",
     "polarion_get_current_user",
     "polarion_get_document",
+    "polarion_get_document_context",
+    "polarion_get_export_run",
     "polarion_get_project_summary",
     "polarion_get_work_item",
     "polarion_get_work_item_history",
+    "polarion_inspect_table_write",
+    "polarion_inspect_write_operation",
     "polarion_list_accessible_projects",
     "polarion_list_allowed_assignees",
     "polarion_list_custom_field_definitions",
@@ -65,23 +75,37 @@ try {
     "polarion_manage_work_item_approval",
     "polarion_manage_work_item_assignee",
     "polarion_manage_work_item_attachment",
+    "polarion_manage_work_item_table",
+    "polarion_move_document_part",
     "polarion_perform_work_item_action",
+    "polarion_probe_extended_capabilities",
     "polarion_probe_read_capabilities",
     "polarion_query_baselines",
     "polarion_query_documents",
     "polarion_query_documents_baseline",
     "polarion_query_work_items",
+    "polarion_read_work_items_page",
+    "polarion_recover_module_assets",
     "polarion_remove_work_item_link",
     "polarion_select_latest_srs",
     "polarion_set_comment_resolved",
     "polarion_set_work_item_custom_fields",
     "polarion_status",
+    "polarion_sync_knowledge_snapshot",
     "polarion_sync_simulink_trace",
+    "polarion_sync_vault",
     "polarion_update_work_item",
-    "polarion_validate_markdown_export"
+    "polarion_validate_markdown_export",
+    "polarion_validate_model_interface"
   ];
   if (JSON.stringify(names) !== JSON.stringify(expected)) {
     throw new Error(`Unexpected tool list: ${JSON.stringify(names)}`);
+  }
+  const diagnosis = await client.callTool({ name: "polarion_diagnose", arguments: { response_format: "json" } });
+  const diagnosisData = diagnosis.structuredContent as { deployment?: { status?: string; tool_names?: string[]; compiled_js_sha256?: string }; remote_checked?: boolean } | undefined;
+  if (diagnosis.isError || diagnosisData?.remote_checked !== false || diagnosisData.deployment?.status !== "available" ||
+      JSON.stringify(diagnosisData.deployment.tool_names) !== JSON.stringify(names) || !/^[a-f0-9]{64}$/.test(diagnosisData.deployment.compiled_js_sha256 ?? "")) {
+    throw new Error("Local diagnosis must identify the built deployment and actual tool list without network access.");
   }
   for (const tool of tools.tools) {
     if (!tool.description?.includes("当") || !tool.description.includes("时使用")) {
@@ -89,8 +113,8 @@ try {
     }
     const annotations = tool.annotations;
     if (!annotations) throw new Error(`${tool.name} is missing MCP annotations.`);
-    const createsLocalArtifact = ["polarion_export_document", "polarion_export_document_assets", "polarion_export_document_baseline", "polarion_export_document_docx", "polarion_export_document_markdown", "polarion_export_document_pdf", "polarion_export_document_snapshot", "polarion_export_documents_batch", "polarion_export_simulink_requirements_package", "polarion_generate_evidence_report", "polarion_get_attachment"].includes(tool.name);
-    const isRead = !createsLocalArtifact && !["create", "update", "delete", "add_", "remove_", "set_", "perform_", "manage_", "batch_workflow", "batch_simulink_trace", "sync_simulink_trace"].some((verb) =>
+    const createsLocalArtifact = ["polarion_read_work_items_page", "polarion_recover_module_assets", "polarion_cancel_export", "polarion_analyze_requirement_impact", "polarion_export_table_xlsx", "polarion_validate_model_interface", "polarion_compare_document_snapshots", "polarion_sync_knowledge_snapshot", "polarion_export_document", "polarion_export_document_assets", "polarion_export_document_baseline", "polarion_export_document_docx", "polarion_export_document_markdown", "polarion_export_document_pdf", "polarion_export_document_snapshot", "polarion_export_documents_batch", "polarion_export_simulink_requirements_package", "polarion_generate_evidence_report", "polarion_get_attachment", "polarion_get_document_context"].includes(tool.name);
+    const isRead = !createsLocalArtifact && !["create", "update", "delete", "add_", "remove_", "set_", "perform_", "manage_", "move_", "edit_", "sync_vault", "batch_workflow", "batch_simulink_trace", "sync_simulink_trace"].some((verb) =>
       tool.name.includes(verb)
     );
     if (Boolean(annotations.readOnlyHint) !== isRead) {
@@ -105,6 +129,10 @@ try {
   }
   const queryTool = tools.tools.find((tool) => tool.name === "polarion_query_work_items");
   const updateTool = tools.tools.find((tool) => tool.name === "polarion_update_work_item");
+  const tableTool = tools.tools.find((tool) => tool.name === "polarion_manage_work_item_table");
+  if (!Object.hasOwn(schemaProperties(tableTool), "structure") || !Object.hasOwn(schemaProperties(tableTool), "io_validation") || tableTool?.annotations?.destructiveHint !== true) {
+    throw new Error("Table tool must expose structural edits, explicit I/O validation and destructive-operation annotations.");
+  }
   const addLinkTool = tools.tools.find((tool) => tool.name === "polarion_add_work_item_link");
   const workflowTool = tools.tools.find((tool) => tool.name === "polarion_perform_work_item_action");
   const pdfExportTool = tools.tools.find((tool) => tool.name === "polarion_export_document_pdf");
@@ -137,7 +165,7 @@ try {
   if (!Object.hasOwn(schemaProperties(pdfExportTool), "output_directory") || !Object.hasOwn(schemaProperties(snapshotExportTool), "output_directory") || !Object.hasOwn(schemaProperties(attachmentDownloadTool), "output_directory")) {
     throw new Error("Read-only export tools must expose an isolated relative output_directory.");
   }
-  if (!Object.hasOwn(schemaProperties(batchExportTool), "expected_digest") || !Object.hasOwn(schemaProperties(batchExportTool), "run_id") || !Object.hasOwn(schemaProperties(batchExportTool), "execute")) {
+  if (!Object.hasOwn(schemaProperties(batchExportTool), "expected_digest") || !Object.hasOwn(schemaProperties(batchExportTool), "run_id") || !Object.hasOwn(schemaProperties(batchExportTool), "execute") || !Object.hasOwn(schemaProperties(batchExportTool), "attachments_per_call")) {
     throw new Error("Batch export must expose dry-run, digest binding and resumable run_id controls.");
   }
   if (!Object.hasOwn(schemaProperties(projectGroupsTool), "max_depth") || !Object.hasOwn(schemaProperties(projectSummaryTool), "work_item_count_document_limit")) {
@@ -194,6 +222,13 @@ try {
       response_format: "json"
     }
   });
+  const blockedTable = await client.callTool({ name: "polarion_manage_work_item_table", arguments: {
+    project_id: "SANDBOX", work_item_id: "REQ-1", execute: true, response_format: "json"
+  } });
+  const tableError = blockedTable.content.find(block => block.type === "text");
+  if (!blockedTable.isError || tableError?.type !== "text" || !/writes are disabled/.test(tableError.text)) {
+    throw new Error("Table mutation must reject writes before network access in read-only mode.");
+  }
   const blockedText = blockedWrite.content.find((block) => block.type === "text");
   if (!blockedWrite.isError || blockedText?.type !== "text" || !/writes are disabled/.test(blockedText.text)) {
     throw new Error("Write-disabled mode did not reject a create before network access.");

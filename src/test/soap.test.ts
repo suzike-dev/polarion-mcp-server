@@ -7,6 +7,12 @@ test("escapeXml escapes XML metacharacters", () => {
   assert.equal(escapeXml(`<a x="1">Tom & 'Jerry'</a>`), "&lt;a x=&quot;1&quot;&gt;Tom &amp; &apos;Jerry&apos;&lt;/a&gt;");
 });
 
+test("document normalization preserves inaccessible-object flags for ownership checks", () => {
+  assert.equal(normalizeDocument({ "@_uri": "subterra:doc", "@_unresolvable": "true" }).unresolvable, true);
+  assert.equal(normalizeDocument({ uri: "subterra:doc", unresolvable: false }).unresolvable, false);
+  assert.equal(normalizeDocument({ uri: "subterra:doc" }).unresolvable, undefined);
+});
+
 test("unwrapSoapReturn resolves Axis multiRef responses", () => {
   const xml = `<?xml version="1.0"?>
   <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">

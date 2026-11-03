@@ -2,6 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadConfig } from "../config.js";
 
+test("portal URL rejects embedded credentials and suffixes that corrupt service endpoints", () => {
+  const saved = process.env.POLARION_BASE_URL;
+  try {
+    for (const url of ["https://example.com/polarion?x=1", "https://example.com/polarion#project", "https://user:example@example.com/polarion"]) {
+      process.env.POLARION_BASE_URL = url;
+      assert.throws(() => loadConfig(), /without credentials, query parameters, or a fragment/);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.POLARION_BASE_URL;
+    else process.env.POLARION_BASE_URL = saved;
+  }
+});
+
 test("normal configuration enables write capabilities unless an administrator explicitly disables them", () => {
   const savedBaseUrl = process.env.POLARION_BASE_URL;
   const savedWritesEnabled = process.env.POLARION_WRITES_ENABLED;

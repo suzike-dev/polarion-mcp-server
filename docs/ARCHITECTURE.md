@@ -4,6 +4,8 @@ The server is a local stdio MCP written in strict TypeScript. It communicates wi
 
 ## Components
 
+Version 1.10.0 adds persistent read pages (`read-pages.ts`), snapshot/resource caches (`export-cache.ts`), background task locking/cancellation (`batch-runtime.ts`, `export-jobs.ts`), HTTP resume (`http-resume.ts`), module resources (`module-assets.ts`), table/XLSX exchange, document subtree moves (`document-structure.ts`), vault three-way sync, requirement impact analysis and a durable write journal. Fixed numeric revisions are validated in `revisions.ts`; historical resources never fall back to HEAD. SOAP is the primary business transport; explicit REST and same-origin module HTTP are used where supported.
+
 - `src/index.ts`: tool schemas, annotations, confirmation gates, and MCP handlers.
 - `src/context.ts`: project/document resolution from explicit IDs and same-origin portal URLs.
 - `src/soap.ts`: SOAP 1.1 sessions, XML parsing, response normalization, and CRUD operations.

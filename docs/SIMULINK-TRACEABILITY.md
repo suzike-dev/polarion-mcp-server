@@ -14,7 +14,7 @@
 ```matlab
 result = polarionImportSimulinkRequirementsPackage( ...
     "Software-Requirements-simulink-requirements-package.json", ...
-    "BE14_SWR.slreqx");
+    "验证项目_SWR.slreqx");
 ```
 
 导入器拒绝覆盖已有需求集，并对条目数量、唯一 ID 和全量覆盖做回读验证。模块级图片不属于 Tracker 工作项附件；若 SOAP 未返回图片字节，导出工具会生成恢复计划，按文件汇总引用次数、工作项和原始 token，并可附带原生 PDF 作为只读恢复来源。需求包默认失败关闭，只有提供经字节数与 SHA-256 复核的隔离恢复清单后才标记为已解析；显式设置 `require_complete_images=false` 得到的只能视为部分包。
@@ -24,15 +24,15 @@ result = polarionImportSimulinkRequirementsPackage( ...
 ## ReqIF 与语义链接
 
 ```matlab
-importResult = polarionImportReqIF("SWR.reqifz", "BE14_SWR.slreqx");
+importResult = polarionImportReqIF("SWR.reqifz", "验证项目_SWR.slreqx");
 linkResult = polarionLinkRequirementArtifacts( ...
-    importResult.reqSetFile, "SPE-123", ...
+    importResult.reqSetFile, "REDACTED-ITEM", ...
     "TMS_SenCorr/SC_EmbTCal", testCaseObject);
 audit = polarionAuditTraceability(importResult.reqSetFile);
 polarionGenerateTraceabilityMatrix(importResult.reqSetFile, ...
     ["TMS_SenCorr.slx"; "TMS_SenCorr_Tests.mldatx"]);
 manifest = polarionExportTraceManifest(importResult.reqSetFile, ...
-    "BE14_trace_manifest.json", ProjectId="MY_PROJECT");
+    "验证项目_trace_manifest.json", ProjectId="MY_PROJECT");
 ```
 
 导入默认 `AsReference=true`，Polarion 继续作为需求权威源。模型链接使用 `Implement`，Simulink Test 使用 `Verify`，因此能进入 Requirements Toolbox 的实现与验证状态统计。

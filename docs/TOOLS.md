@@ -1,5 +1,34 @@
 # Tool reference
 
+完整参数、默认值和精确确认格式见由运行接口生成的 [69 个工具 JSON Schema](TOOL-SCHEMAS.md)。本页说明业务用途和选择方式。
+
+## 本地增强开发入口
+
+当前版本 `1.10.0` 共 69 个工具，基于 `V1.9.1`。具体参数和边界见 [能力补齐说明](COMPLETION.md) 及 [首三批增强说明](ENHANCEMENTS.md)。
+
+| 工具 | 用途 | 主要参数 |
+|---|---|---|
+| `polarion_diagnose` | 构建标识、WSDL 方法清单、分层业务诊断 | `include_remote` 默认 false；可指定项目、文档、工作项 |
+| `polarion_get_document_context` | 父子章节、段间正文、来源缺口和完整 JSON 产物 | `location`、可选 `work_item_id`、`max_work_items`、`output_directory` |
+| `polarion_manage_work_item_table` | 单元格分页、矩形表增删行列、显式 I/O 校验、归属确认和写回 | `table_index`、`offset/limit`、`edits` 或 `structure`、`io_validation`、`document_location`、`execute`、`expected_digest`、`confirmation` |
+| `polarion_get_export_run` | 读取检查点及续跑计划 | `run_id` |
+| `polarion_compare_document_snapshots` | 字段、有效正文和层级差异；模型/测试复核候选 | `before_path`、`after_path`、可选 `trace_entries` |
+| `polarion_sync_knowledge_snapshot` | 增量生成版本化知识节点和清单 | `snapshot_path`、可选 `previous_manifest_path` |
+| `polarion_inspect_table_write` | 写入中断后的实际正文独立核对 | `prepared_path`（表格写入返回的 recovery_artifact.path） |
+| `polarion_read_work_items_page` | 一次捕获、跨进程游标续读 | `project_id`、`document_location` 或 `query`、`cursor`、`page_size` |
+| `polarion_recover_module_assets` | 自动取得准确模块图片及恢复清单 | `snapshot_path`、`transport`、容量上限 |
+| `polarion_cancel_export` | 在文件边界暂停前台/后台任务 | `run_id` |
+| `polarion_export_table_xlsx` | 原生 Excel 及隐藏来源清单 | `project_id`、`work_item_id`、`table_index`、可选文档范围 |
+| `polarion_edit_complex_table` | 合并表操作、富文本、Excel 回导 | `operations` 或 `workbook_path`、`execute`、预览摘要与确认 |
+| `polarion_validate_model_interface` | 与显式模型/字典接口对照 | `interface_manifest_path`、`io_validation`、明确转换和容差 |
+| `polarion_move_document_part` | 预览/执行原生章节子树移动 | 项目、文档、工作项、`parent`、`before/after`、`transport=soap/rest`、摘要确认 |
+| `polarion_sync_vault` | 受管子树三方合并、备份与恢复 | `snapshot_path`、明确 `target_root`、`execute`、`expected_digest` |
+| `polarion_analyze_requirement_impact` | 多文档/项目影响路径和测试证据 | `snapshot_pairs`、`seeds`、关系/适用性/测试结果 |
+| `polarion_inspect_write_operation` | 统一业务写记录及当前对象核对 | `write_operation_id`、`read_back` |
+| `polarion_probe_extended_capabilities` | REST 文档资源权限与历史边界 | `project_id`、`document_location` |
+
+`polarion_export_documents_batch` 的 `documents_per_call` 与 `attachments_per_call` 均默认 50；达到边界保存 paused，保持原计划、摘要及 run_id 续跑。`background=true` 使用独立 worker 自动推进分段。`polarion_get_export_run` 提供检查点、当前主机跨进程活跃状态及后台最近事件，状态查询不校验产物字节。业务写工具统一支持可选 `write_operation_id`，未知 mutation 结果禁止自动重放。
+
 All schemas reject unknown fields. Read tools can use the configured default project; write tools require explicit `project_id` or `polarion_url` and an exact operation confirmation. Write capabilities are available normally. Optional administrator settings can make a deployment read-only or restrict writes to configured project and LiveDoc allowlists.
 
 ## Shared context fields
@@ -134,7 +163,9 @@ Returns document ID, title, type, status, location, URI, and update timestamp.
 
 接受 1–50 个明确的 `{project_id, document_location}`。`execute=false` 只规范化、排序、去重并返回完整计划的 SHA-256 摘要，不访问文档也不写文件；执行时必须回传相同参数、`expected_digest` 和安全 `run_id`。工具为每个文档创建独立目录，以不可变 `manifest-NNNNNN.json` 记录检查点，全部完成后写入稳定 `manifest.json`。相同 `run_id` 可跳过已完成项继续失败或未处理项；不同计划不得复用同一运行 ID。
 
-支持 JSON、保真 HTML、Markdown 和原生 PDF，可选 Markdown profile 与批量附件下载；每个完成文档自动记录 Markdown 质量并生成证据报告。支持文档数、单文档/总工作项数、下载附件数、下载附件总字节数、0–3 次重试、0–5000 ms 节流和遇错继续策略。清单分别记录附件清单数量与实际下载数量。仅临时传输错误自动重试，错误清单区分权限、未找到、超限、临时传输和一般导出失败。
+支持 JSON、保真 HTML、Markdown、原生 PDF 和 DOCX，可选 Markdown profile 与批量附件下载；每个完成文档自动记录 Markdown 质量并生成证据报告。支持文档数、单文档/总工作项数、下载附件数、下载附件总字节数、0–3 次重试、0–5000 ms 节流和遇错继续策略。清单分别记录附件清单数量、已完成文件数及失败文档占用的数量与字节。仅临时传输错误自动重试，错误清单区分权限、未找到、超限、临时传输和一般导出失败。
+
+`attachments_per_call`（1–5000，默认 50）在附件边界暂停；失败下载占本次尝试额度，缓存命中不占。逐文件记录在下载完成后落盘；重启后按来源摘要、文件大小和 SHA-256 复用附件及 PDF/DOCX。已完成文档也先复核产物，再跳过读取。来源变化、缓存损坏或文件缺失分别返回 `source_changed`、`cache_integrity_failed`、`cache_artifact_missing`，应换新运行目录重建。同一 MCP 进程拒绝重复执行同一 run_id，现已支持当前主机跨进程互斥、HTTP 强 ETag 字节范围续传和后台取消；SOAP 附件保持整文件复用。详细恢复语义见 [增强说明](ENHANCEMENTS.md)。
 
 触发场景：跨项目或同项目批量归档 LiveDoc、形成可恢复的需求证据包，或在长时间导出中需要计划确认、审计清单和断点续跑时使用。
 
@@ -252,7 +283,7 @@ Confirmation must be `DELETE:<projectId>:<workItemId>`. A returned tombstone wit
 - `polarion_get_work_item_history`：读取 revision、操作者、时间和字段前后值，用于变更影响分析。
 - `polarion_query_baselines`：按 Polarion 查询表达式读取基线；不提供基线写入。
 - `polarion_query_documents_baseline`：按明确 revision 查询当时存在的 LiveDoc。
-- `polarion_export_document_baseline`：从历史 module/work-item 查询生成 JSON、HTML、Markdown、DOCX；拒绝无法固定 revision 的 PDF 和附件字节。
+- `polarion_export_document_baseline`：从历史 module/work-item 查询生成 JSON、HTML、Markdown、DOCX、原生 PDF 和附件；只使用固定版本 URI，拒绝 HEAD 回退。
 
 ## DOCX 与结构化测试用例
 
@@ -298,3 +329,5 @@ Confirmation must be `DELETE:<projectId>:<workItemId>`. A returned tombstone wit
 - Write policy: an administrator explicitly disabled writes, or the target is absent from a configured optional allowlist.
 - Concurrency: `expected_updated` no longer matches the current object.
 - Verification: a write executed but one or more requested fields did not match the readback.
+
+历史读取：`polarion_export_document_baseline` 可选 `formats` 包含 `pdf`、`include_attachments=true`；`polarion_export_document`、`polarion_export_document_pdf`、`polarion_get_attachment`、`polarion_export_simulink_requirements_package` 支持数字 `baseline_revision`。`polarion_recover_module_assets` 自动沿用快照版本。固定版本 URI 不匹配、历史附件缺失或 HTTP 占位图片均失败，不回退 HEAD。

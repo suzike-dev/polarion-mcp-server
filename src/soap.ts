@@ -1,5 +1,9 @@
 import { XMLParser } from "fast-xml-parser";
+import { Parser as HtmlParser } from "htmlparser2";
 import { credentialsConfigured } from "./config.js";
+import { diagnoseFailure, inspectWsdl } from "./diagnostics.js";
+import { journalMutation } from "./write-journal.js";
+import { requireRevisionUri, validateRevision } from "./revisions.js";
 import type {
   CommentMutationResult,
   ConnectionStatus,
@@ -420,6 +424,9 @@ export function normalizeDocument(value: unknown): PolarionDocument {
   const item = isRecord(value) ? value : {};
   const homePageContent = textObject(item.homePageContent);
   return {
+    structure_link_role: enumId(item.structureLinkRole),
+    links_from_parent_to_child: booleanValue(item.areLinksFromParentToChild),
+    unresolvable: booleanValue(item["@_unresolvable"] ?? item.unresolvable),
     id: stringValue(item.id),
     title: stringValue(item.title),
     type: enumId(item.type),
@@ -539,11 +546,103 @@ export class PolarionSoapClient {
   private cookie: string | undefined;
   private authenticated = false;
   private loginRejection?: string;
+  private webCookie?: string;
+  private webLoginRejected = false;
 
   public constructor(
     private readonly config: PolarionConfig,
     private readonly fetchImpl: FetchLike = fetch
   ) {}
+
+  /** Authenticated read for documented REST/module-attachment endpoints only. */
+  public async readAttachmentResource(path: string, maxBytes: number, range?: { start: number; end: number; etag?: string }, webRetried = false): Promise<{ status: number; data: Buffer; contentType: string; etag: string | null; contentRange: string | null }> {
+    const [pathname, query, extra] = path.split("?");
+    if (!/^\/(?:rest\/v1\/projects\/|module-attachment\/)/.test(pathname!) || /[\\\r\n#]/.test(path) || extra !== undefined ||
+        (query !== undefined && !/^revision=(?:0|[1-9][0-9]{0,15})$/.test(query)) || pathname!.split("/").some(part => [".", ".."].includes(decodeURIComponent(part)))) throw new Error("Unsupported attachment resource path.");
+    await this.authenticate();
+    const headers: Record<string, string> = {};
+    if (this.config.authMode === "access_token" && path.startsWith("/rest/")) headers.Authorization = `Bearer ${this.config.accessToken}`;
+    else if (this.webCookie ?? this.cookie) headers.Cookie = (this.webCookie ?? this.cookie)!;
+    if (range) { headers.Range = `bytes=${range.start}-${range.end}`; headers["Accept-Encoding"] = "identity"; if (range.etag) headers["If-Range"] = range.etag; }
+    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+    try {
+      const response = await this.fetchImpl(`${this.config.baseUrl}${path}`, { headers, redirect: "error", signal: controller.signal });
+      if (!response.ok) { await response.body?.cancel(); return { status: response.status, data: Buffer.alloc(0), contentType: "", etag: null, contentRange: null }; }
+      // Polarion can return HTTP 200 + an image for missing/forbidden attachments.
+      // A genuine image signature alone cannot distinguish those placeholders.
+      if (pathname!.startsWith("/module-attachment/") && !/text\/html/i.test(response.headers.get("content-type") ?? "")) {
+        const disposition = response.headers.get("content-disposition") ?? "";
+        const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+        const name = encoded ? decodeURIComponent(encoded) : /filename="([^"]+)"|filename=([^;]+)/i.exec(disposition)?.slice(1).find(Boolean)?.trim();
+        if ((query !== undefined && !name) || (name && name !== decodeURIComponent(pathname!.split("/").at(-1)!))) {
+          await response.body?.cancel(); throw new Error("Module attachment returned a missing/permission placeholder or an unverifiable file name.");
+        }
+      }
+      const chunks: Uint8Array[] = []; let length = 0;
+      if (Number(response.headers.get("content-length")) > maxBytes) { await response.body?.cancel(); throw new Error("Attachment exceeds the configured byte limit."); }
+      if (response.body) {
+        const reader = response.body.getReader();
+        while (true) { const chunk = await reader.read(); if (chunk.done) break; length += chunk.value.byteLength;
+          if (length > maxBytes) { await reader.cancel(); throw new Error("Attachment exceeds the configured byte limit."); } chunks.push(chunk.value); }
+      }
+      const data = Buffer.concat(chunks), contentType = response.headers.get("content-type") ?? "";
+      if (path.startsWith("/module-attachment/") && /text\/html/i.test(contentType) && this.config.authMode === "password") {
+        if (webRetried) this.webLoginRejected = true;
+        else if (!this.webLoginRejected && await this.authenticateAttachmentForm(path, data.toString("utf8"), cookiePairs(response.headers))) return this.readAttachmentResource(path, maxBytes, range, true);
+      }
+      return { status: response.status, data, contentType, etag: response.headers.get("etag"), contentRange: response.headers.get("content-range") };
+    } catch (error) { throw new Error(sanitizeError(error instanceof Error ? error.message : String(error), this.config, [this.cookie ?? "", this.sessionId ?? ""])); }
+    finally { clearTimeout(timer); }
+  }
+
+  private async authenticateAttachmentForm(path: string, html: string, cookie: string | undefined): Promise<boolean> {
+    let action: string | undefined; const fields = new URLSearchParams(); let insideLogin = false;
+    const parser = new HtmlParser({ onopentag(name, attrs) {
+      if (name === "form") { insideLogin = attrs.id === "logInForm" && attrs.method?.toLowerCase() === "post"; if (insideLogin) action = attrs.action; }
+      if (insideLogin && name === "input" && attrs.name && ["target", "csrfToken"].includes(attrs.name)) fields.set(attrs.name, attrs.value ?? "");
+    }, onclosetag(name) { if (name === "form") insideLogin = false; } }, { decodeEntities: true }); parser.end(html);
+    if (!action || !fields.has("csrfToken")) return false;
+    const target = new URL(action, `${this.config.baseUrl}${path}`), base = new URL(this.config.baseUrl);
+    if (target.origin !== base.origin || !target.pathname.startsWith(`${base.pathname}/`) || !target.pathname.endsWith("/j_security_check") || target.search || target.hash) throw new Error("Unsupported web authentication form target.");
+    fields.set("j_username", this.config.username!); fields.set("j_password", this.config.password!);
+    const cookies = new Map<string, string>();
+    for (const source of [this.cookie, cookie]) for (const pair of source?.split("; ") ?? []) { const equals = pair.indexOf("="); if (equals > 0) cookies.set(pair.slice(0, equals), pair.slice(equals + 1)); }
+    const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
+    if (cookies.size) headers.Cookie = [...cookies].map(([key, value]) => `${key}=${value}`).join("; ");
+    const response = await this.fetchImpl(target, { method: "POST", body: fields.toString(), headers, redirect: "manual", signal: AbortSignal.timeout(this.config.timeoutMs) });
+    for (const pair of cookiePairs(response.headers)?.split("; ") ?? []) { const equals = pair.indexOf("="); if (equals > 0) cookies.set(pair.slice(0, equals), pair.slice(equals + 1)); }
+    await response.body?.cancel();
+    if (response.status < 200 || response.status >= 400) { this.webLoginRejected = true; return false; }
+    this.webCookie = [...cookies].map(([key, value]) => `${key}=${value}`).join("; ");
+    return true;
+  }
+
+  public async moveDocumentPart(project: string, location: string, id: string, placement: { parent?: string; before?: string; after?: string }): Promise<void> {
+    const slash = location.lastIndexOf("/");
+    if (slash < 1) throw new Error("Document location requires space/documentName.");
+    const path = `/rest/v1/projects/${encodeURIComponent(project)}/spaces/${encodeURIComponent(location.slice(0, slash))}/documents/${encodeURIComponent(location.slice(slash + 1))}/parts/${encodeURIComponent(`workitem_${id}`)}/actions/move`;
+    await this.authenticate();
+    const body = JSON.stringify(Object.fromEntries(Object.entries(placement).filter(([, value]) => value !== undefined).map(([key, value]) => [key, `${project}/${location}/workitem_${value}`])));
+    await journalMutation(this.config.exportRoot, "moveDocumentPart", body, async () => {
+      const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "application/json" };
+      if (this.config.authMode === "access_token") headers.Authorization = `Bearer ${this.config.accessToken}`;
+      else if (this.webCookie ?? this.cookie) headers.Cookie = (this.webCookie ?? this.cookie)!;
+      const response = await this.fetchImpl(`${this.config.baseUrl}${path}`, { method: "POST", body, headers, redirect: "error", signal: AbortSignal.timeout(this.config.timeoutMs) });
+      await response.body?.cancel();
+      if (response.status !== 204) throw new Error(`Document part move returned HTTP ${response.status}; this operation requires an enabled REST API, its authentication and document edit permission.`);
+      return "204";
+    });
+  }
+
+  /** Native SOAP move supported since Polarion 3.7; position excludes the moved item. */
+  public async moveWorkItemToDocument(workItemUri: string, documentUri: string, parentUri: string | undefined, position: number): Promise<void> {
+    if (!Number.isSafeInteger(position) || position < 0) throw new Error("Invalid document child position.");
+    await this.authenticate();
+    await this.request("TrackerWebService", TRACKER_SERVICE_NAMESPACE, "moveWorkItemToDocument",
+      `<svc:workItemURI>${escapeXml(workItemUri)}</svc:workItemURI><svc:documentURI>${escapeXml(documentUri)}</svc:documentURI>` +
+      (parentUri ? `<svc:parentWorkItemURI>${escapeXml(parentUri)}</svc:parentWorkItemURI>` : '<svc:parentWorkItemURI xsi:nil="true"/>') +
+      `<svc:position>${position}</svc:position><svc:retainDocumentFlow>false</svc:retainDocumentFlow>`);
+  }
 
   private serviceUrl(
     service: "SessionWebService" | "TrackerWebService" | "ProjectWebService"
@@ -558,6 +657,13 @@ export class PolarionSoapClient {
     body: string,
     includeSession = true
   ): Promise<string> {
+    if (/^(?:create|update|delete|remove|add|set|perform|move|change)/.test(operation)) {
+      return journalMutation(this.config.exportRoot, operation, body, () => this.requestTransport(service, namespace, operation, body, includeSession));
+    }
+    return this.requestTransport(service, namespace, operation, body, includeSession);
+  }
+
+  private async requestTransport(service: "SessionWebService" | "TrackerWebService" | "ProjectWebService", namespace: string, operation: string, body: string, includeSession: boolean): Promise<string> {
     try {
       return await this.sendRequest(service, namespace, operation, body, includeSession);
     } catch (error: unknown) {
@@ -697,6 +803,45 @@ export class PolarionSoapClient {
       throw new Error("Polarion accepted the login request but did not return a SOAP session ID.");
     }
     this.authenticated = true;
+  }
+
+  public async inspectServiceContracts() {
+    const checks = [];
+    for (const service of ["SessionWebService", "ProjectWebService", "TrackerWebService"] as const) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+      try {
+        const response = await this.fetchImpl(`${this.serviceUrl(service)}?wsdl`, { redirect: "error", signal: controller.signal });
+        if (!response.ok) {
+          await response.body?.cancel();
+          throw new Error(`WSDL returned HTTP ${response.status}.`);
+        }
+        const maxBytes = 4_000_000;
+        if (Number(response.headers.get("content-length")) > maxBytes) {
+          await response.body?.cancel();
+          throw new Error("WSDL exceeds size limit.");
+        }
+        const reader = response.body?.getReader();
+        if (!reader) throw new Error("Empty WSDL response.");
+        const chunks: Uint8Array[] = [];
+        let length = 0;
+        try {
+          while (true) {
+            const part = await reader.read();
+            if (part.done) break;
+            length += part.value.byteLength;
+            if (length > maxBytes) { await reader.cancel(); throw new Error("WSDL exceeds size limit."); }
+            chunks.push(part.value);
+          }
+        } finally { reader.releaseLock(); }
+        checks.push({ service, status: "passed", ...inspectWsdl(Buffer.concat(chunks).toString("utf8")) });
+      } catch (error: unknown) {
+        const message = sanitizeError(error instanceof Error ? error.message : String(error), this.config, [this.sessionId ?? "", this.cookie ?? ""]);
+        checks.push({ service, status: "failed", message, diagnostic: diagnoseFailure(message) });
+      } finally { clearTimeout(timer); }
+    }
+    return { checks, product_version: null, product_version_status: "unverified",
+      note: "合约清单仅证明实例公布了哪些方法，不能证明账号授权或业务操作成功；不根据命名空间猜测产品版本。" };
   }
 
   public async status(): Promise<ConnectionStatus> {
@@ -1270,6 +1415,7 @@ export class PolarionSoapClient {
     fields: string[],
     resultsLimit: number
   ): Promise<PolarionDocument[]> {
+    validateRevision(baselineRevision);
     await this.authenticate();
     const scopedQuery = query.trim() ? `project.id:${projectId} AND (${query.trim()})` : `project.id:${projectId}`;
     const fieldXml = fields.map((field) => `<svc:fields>${escapeXml(field)}</svc:fields>`).join("");
@@ -1294,7 +1440,7 @@ export class PolarionSoapClient {
     const documents = await this.queryDocumentsInBaseline(projectId, "", "updated", baselineRevision, documentFields, 500);
     const document = documents.find((candidate) => (candidate.module_location ?? candidate.location) === location);
     if (!document) throw new Error(`Document '${location}' was not found in baseline revision '${baselineRevision}'.`);
-    if (!document.uri) throw new Error(`Document '${location}' in baseline '${baselineRevision}' did not return a module URI.`);
+    requireRevisionUri(document.uri, baselineRevision);
     // Polarion's field selector key is "module"; the returned WorkItem property is moduleURI.
     const fields = [...new Set([...workItemFields, "module"])];
     const fieldXml = fields.map((field) => `<svc:fields>${escapeXml(field)}</svc:fields>`).join("");
@@ -1311,7 +1457,30 @@ export class PolarionSoapClient {
     const items = projectItems
       .filter((item) => item.module_uri === document.uri)
       .sort((left, right) => (left.outline_number ?? "").localeCompare(right.outline_number ?? "", "en", { numeric: true }));
+    for (const item of items) requireRevisionUri(item.uri, baselineRevision);
     return { document, items, baseline_revision: baselineRevision, scanned_project_work_items: projectItems.length };
+  }
+
+  public async getDocumentInRevision(projectId: string, location: string, revision: string): Promise<PolarionDocument> {
+    const documents = await this.queryDocumentsInBaseline(projectId, "", "updated", revision, ["id", "title", "moduleLocation", "updated", "homePageContent"], 500);
+    const document = documents.find(item => (item.module_location ?? item.location) === location && !item.unresolvable);
+    if (!document) throw new Error(`Document '${location}' does not exist or is not accessible at revision ${revision}.`);
+    requireRevisionUri(document.uri, revision);
+    return document;
+  }
+
+  public async getWorkItemInRevision(projectId: string, workItemId: string, revision: string): Promise<PolarionWorkItem> {
+    validateRevision(revision);
+    if (![projectId, workItemId].every(value => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(value))) throw new Error("Invalid work item identity.");
+    await this.authenticate();
+    const xml = await this.request("TrackerWebService", TRACKER_SERVICE_NAMESPACE, "queryWorkItemsInBaselineLimited",
+      `<svc:query>${escapeXml(`project.id:${projectId} AND id:${workItemId}`)}</svc:query><svc:sort>id</svc:sort>` +
+      `<svc:baselineRevision>${escapeXml(revision)}</svc:baselineRevision>` +
+      ["id", "title", "attachments", "updated", "module"].map(field => `<svc:fields>${field}</svc:fields>`).join("") + "<svc:resultsLimit>2</svc:resultsLimit>");
+    const items = asArray(unwrapSoapReturn(xml, "queryWorkItemsInBaselineLimitedReturn")).map(normalizeWorkItem);
+    if (items.length !== 1 || items[0]!.id !== workItemId || items[0]!.unresolvable) throw new Error(`Work item '${workItemId}' does not exist or is not accessible at revision ${revision}.`);
+    requireRevisionUri(items[0]!.uri, revision);
+    return items[0]!;
   }
 
   public async exportDocumentToPdf(

@@ -123,7 +123,7 @@ try {
       name: "polarion_find_srs_documents",
       arguments: {
         project_ids: [projectId],
-        vehicle_rules: [{ vehicle: "B14", patterns: ["45_SPE25_BQ1_TM_002", "B14"] }],
+        vehicle_rules: [{ vehicle: "validation-project", patterns: [projectId] }],
         min_work_items: 20,
         document_limit_per_project: 100,
         candidate_limit_per_project: 50,

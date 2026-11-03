@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { XMLValidator } from "fast-xml-parser";
 
 const imageDir = new URL("../docs/images/", import.meta.url);
@@ -7,7 +8,7 @@ const names = (await readdir(imageDir)).filter((name) => name.endsWith(".svg")).
 if (names.length < 6) throw new Error(`Expected at least 6 SVG files; found ${names.length}.`);
 
 for (const name of names) {
-  const path = join(imageDir.pathname.replace(/^\/(.:)/, "$1"), name);
+  const path = join(fileURLToPath(imageDir), name);
   const svg = await readFile(path, "utf8");
   const validation = XMLValidator.validate(svg);
   if (validation !== true) throw new Error(`${name}: invalid XML: ${JSON.stringify(validation)}`);

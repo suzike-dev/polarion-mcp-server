@@ -1,358 +1,212 @@
 # Polarion MCP Server
 
+![Polarion MCP 1.10.0](docs/images/hero.svg)
+
 [![CI](https://github.com/suzike-dev/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike-dev/polarion-mcp-server/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.9.0-22d3ee)](CHANGELOG.md)
-[![License](https://img.shields.io/badge/license-MIT-34d399)](LICENSE)
-[![Node](https://img.shields.io/badge/Node.js-%3E%3D20-84cc16)](package.json)
+[![Version](https://img.shields.io/badge/version-1.10.0-087f8c)](https://github.com/suzike-dev/polarion-mcp-server/releases/tag/v1.10.0)
+[![Node](https://img.shields.io/badge/Node.js-%3E%3D20-43853d)](package.json)
+[![License](https://img.shields.io/badge/license-MIT-64748b)](LICENSE)
 
-这是一个面向需求工程、评审治理和模型追踪场景的私有 Polarion Model Context Protocol（MCP）服务器。安装到 Codex、Claude 或其他兼容 MCP 的 Agent Host 后，用户可以直接用自然语言读取、分析和维护 Polarion 项目内容；服务端通过目标 Polarion 自带的 SOAP Web Services 工作，不抓取网页、不读取浏览器 Cookie，也不绕过 Polarion 账号本身的项目权限和审计机制。
+让 Codex、Claude Code、Z Code 和其他兼容 stdio MCP 的客户端直接读取、分析和维护 Polarion，并把需求变成可追溯的离线文档、知识库和原生 Simulink Requirements 工件。
 
-在读取与分析方面，它可以从根项目组递归发现项目组和当前账号可读项目，汇总项目中的 LiveDoc、工作项数量、最近文档活动和 SRS/SWR 候选；可以按关键词、车型规则、阶段顺序和最小条目数从多个明确项目发现需求文档，再按车型以“阶段、状态、版本、更新时间、条目数、稳定键”确定性选择最新版并解释每个落选原因。它还可以枚举或按 Module 查询条件筛选 LiveDoc，读取文档、需求和工作项详情，并获取当前用户、项目成员、负责人、评论、审批、附件元数据、字段历史、项目基线、工作流动作和追踪角色。
+**1.10.0 · 69 个 MCP 工具。** 在 V1.9.1 基础上补齐持久化分页、后台导出与恢复、历史附件/PDF、模块图片、复杂表格与 Excel 往返、章节子树移动、知识库三方合并、需求影响分析和既有 `.slreqx` 增量更新。完整参数由实际 MCP 接口生成：[69 个工具的 JSON Schema](docs/TOOL-SCHEMAS.md)；使用语义见[工具参考](docs/TOOLS.md)，实际验收范围见[验证记录](VERIFICATION.md)。
 
-对于离线证据，它支持一次调用统一导出 PDF、确定性 JSON、保真离线 HTML、结构化 Markdown/Obsidian 页面、附件资源映射和证据报告。Markdown 会保留章节层级、需求 ID 追踪标记、合并单元格展开后的表格、图片、颜色与上下标语义；质量门禁检查 frontmatter、标题跳级、需求覆盖率、重复 ID、表格错列、缺图、空章节和超长行。附件映射记录工作项、附件 ID、原文件名、MIME、来源 URI、相对路径、字节数和 SHA-256；证据报告再逐个校验 PDF/JSON/HTML/Markdown/二进制格式，汇总覆盖率和哈希清单。批量导出支持 dry-run、SHA-256 计划摘要确认、运行清单、数量/容量上限、有限重试、同一 `run_id` 断点续跑，以及逐文档 Markdown 质量和证据闭环。所有文件只写入隔离导出根目录，同名异内容时拒绝覆盖。
+## 能力全景
 
-在写入与治理方面，它支持在项目级或指定 Polarion LiveDoc 中创建需求、任务等工作项，选择性修改已有工作项的标题、描述、类型和状态，以及在精确确认后删除指定工作项；同时支持新增和解决评论、维护负责人和审批状态、上传更新或删除附件、执行单项或批量工作流，以及建立或解除工作项之间的语义追踪关系。写入是正常业务能力，并非默认关闭；管理员仍可通过只读模式、项目白名单和文档白名单进一步限制部署范围。
+![从需求发现到原生工程工件](docs/images/capability-overview.svg)
 
-所有写操作共用一套防误操作机制：必须显式指定项目或 Polarion 页面上下文，提供与目标对象绑定的精确确认值；批量操作使用预览摘要绑定实际执行清单；支持时可提供 `expected_updated` 做写前漂移检查；执行后重新读取目标字段、状态、关系或对象存在性，验证服务器最终结果。凭据不进入仓库或 `config.toml`，Windows 安装流程使用 DPAPI 绑定当前用户加密；升级测试使用隔离临时工作项和临时模型，不拿既有正式需求做写入试验。
-
-对于 MATLAB/Simulink，它既提供 Polarion ↔ Simulink 外置追踪桥，也能把一个 LiveDoc 直接整理为 Simulink Requirements 可导入需求包。需求包按 Polarion 大纲计算真实父子关系，不依赖 SOAP 返回顺序；合并工作项描述与 LiveDoc 段间正文，保留安全表格、列表和内嵌图片，并把“真正空正文”和“导入丢失”分开审计。模型、测试、需求集工件分别使用 `implements`、`verifies`、`references` 语义生成确定性追踪清单。配套 MATLAB helpers 可创建隔离 `.slreqx`，建立模型元素 `Implement`、Simulink Test 用例 `Verify` 链接，审计覆盖并生成追踪矩阵；链接保存在外部 `.slmx` 中，避免为了追踪改写正式 `.slx`。
-
-v1.9.0 增加了面向真实业务读取的分层能力探测，不再把“WSDL 可达或 SOAP 登录成功”误当成“项目、LiveDoc、工作项和附件都可读”。新工具会逐项报告认证、项目读取、文档读取、工作项读取和可选附件字节下载结果，并明确标出目标 SOAP 不支持枚举 LiveDoc 模块级附件。Simulink 需求包现在默认要求图片完整：发现模块级 `attachment:` 缺口时先生成恢复计划，并可同时保留 Polarion 原生 PDF 作为只读恢复来源；只有传入逐文件校验字节数和 SHA-256 的隔离恢复清单后才生成完整包。显式关闭完整性门禁时仍可生成部分包，但会保留未解析清单，不会伪装为完整。
-
-> Windows 提供一键安装和 DPAPI 凭据加密。Linux/macOS 可以使用 Node.js 与环境变量手动运行。仓库不包含任何账号、密码、token、cookie、私有服务器地址、项目 ID 或需求正文。
-
-![Polarion MCP 能力全景](docs/images/capability-overview.svg)
-
-上图按真实调用链展示当前能力全貌：MCP Host 接收用户任务和 Polarion 页面上下文，51 个工具覆盖分层权限探测、项目发现、SRS 选优、PDF/JSON/HTML/Markdown/DOCX/附件统一导出、历史基线、结构化测试用例、质量门禁、需求治理、Simulink Requirements 需求包和模型/测试外置追踪。导出产物受隔离根目录、容量上限、格式校验、哈希和拒绝冲突覆盖约束；Polarion 写操作使用确认、范围、漂移预检和独立回读机制。
-
-高频写入场景中，支持在指定 Polarion LiveDoc 内创建、修改或删除工作项；也支持读取真实自定义字段定义、类型安全写入字段，以及批量创建测试用例、用结构化表格保存步骤并自动关联需求。批量创建默认 `execute=false`，正式执行必须通过完整预检并提交摘要绑定的确认串。
-
-## 主要能力
-
-![Tool map](docs/images/tool-map.svg)
-
-| 能力组 | 工具 | 说明 |
+| 需求场景 | 可以完成的工作 | 入口 |
 |---|---|---|
-| 连接与上下文 | `polarion_status`、`polarion_probe_read_capabilities`、`polarion_get_current_user` | WSDL/认证状态、项目/文档/工作项/附件业务读取能力和当前审计身份 |
-| 项目发现与摘要 | `polarion_list_accessible_projects`、`polarion_list_project_groups`、`polarion_get_project_summary` | 递归枚举项目/项目组，统计 LiveDoc、已计数工作项、最近活动和 SRS 候选，并标明统计是否完整 |
-| SRS 识别与选择 | `polarion_find_srs_documents`、`polarion_select_latest_srs` | 多项目发现 SRS/SWR 候选，按车型和确定性优先级选择最新版，保留跳过、落选与错误证据 |
-| 文档与需求 | `polarion_get_document`、`polarion_list_documents`、`polarion_query_documents`、`polarion_list_document_requirements`、`polarion_get_work_item`、`polarion_query_work_items` | LiveDoc 枚举、条件筛选、文档内容和工作项查询 |
-| 只读导出 | `polarion_export_document`、`polarion_export_document_pdf`、`polarion_export_document_snapshot`、`polarion_export_document_markdown`、`polarion_export_document_assets`、`polarion_export_documents_batch`、`polarion_export_simulink_requirements_package`、`polarion_get_attachment` | 统一导出、原生 PDF、确定性 JSON、保真 HTML、Markdown/Obsidian、附件映射、Simulink 需求包与可续跑批量清单 |
-| 人员 | `polarion_list_project_users`、`polarion_list_allowed_assignees`、`polarion_manage_work_item_assignee` | 成员检索与负责人维护 |
-| 评审治理 | `polarion_add_work_item_comment`、`polarion_set_comment_resolved`、`polarion_manage_work_item_approval` | 评论和审批闭环 |
-| 证据与审计 | `polarion_validate_markdown_export`、`polarion_generate_evidence_report`、`polarion_manage_work_item_attachment`、`polarion_get_work_item_history`、`polarion_query_baselines` | Markdown 质量门禁、导出证据报告、附件维护、字段历史和基线 |
-| 工作流 | `polarion_list_work_item_actions`、`polarion_perform_work_item_action`、`polarion_batch_workflow` | 单项及最多 50 项全量预检后批量流转 |
-| 追踪关系 | `polarion_list_link_roles`、`polarion_add_work_item_link`、`polarion_remove_work_item_link` | 工作项间语义追踪 |
-| Simulink | `polarion_export_simulink_requirements_package`、`polarion_manage_simulink_trace`、`polarion_batch_simulink_trace`、`polarion_sync_simulink_trace` + `matlab/*.m` | LiveDoc 需求包、`.slreqx` 导入、单项/批量/声明式同步、模型实现、测试验证和矩阵 |
-| 生命周期 | `polarion_create_work_item`、`polarion_update_work_item`、`polarion_delete_work_item` | 创建、选择性修改与删除 |
+| 定位项目与需求 | 项目组、可读项目、LiveDoc 统计；多项目 SRS/SWR 发现、确定性选优及落选原因 | `polarion_list_accessible_projects`、`polarion_find_srs_documents`、`polarion_select_latest_srs` |
+| 连续阅读大文档 | 文档上下文、章节父子关系、段间正文、字段与附件；捕获后游标跨进程续页 | `polarion_get_document_context`、`polarion_read_work_items_page` |
+| 导出可追溯证据 | 原生 PDF、JSON、HTML、Markdown/Obsidian、DOCX、附件清单、质量与哈希报告 | `polarion_export_document`、`polarion_export_document_docx`、`polarion_generate_evidence_report` |
+| 读取历史基线 | 固定数字 revision 的文档、需求、附件、模块图片、PDF 和 Simulink 包；拒绝回退 HEAD | `polarion_export_document_baseline`，以及支持 `baseline_revision` 的导出工具 |
+| 批量长任务 | 计划预览、分段执行、独立后台进程、取消、检查点、同计划续跑 | `polarion_export_documents_batch`、`polarion_get_export_run`、`polarion_cancel_export` |
+| 图片与下载恢复 | 准确匹配模块资源、同源登录、来源清单；支持强 ETag 的 HTTP 分块续传 | `polarion_recover_module_assets` |
+| 表格与 Excel | 表格分页、单元格/行列编辑、合并拆分、富文本保留、XLSX 导出和回导 | `polarion_manage_work_item_table`、`polarion_export_table_xlsx`、`polarion_edit_complex_table` |
+| 模型接口对照 | 显式 I/O 映射、单位换算、缩放偏置、范围及数值精度核对 | `polarion_validate_model_interface` + MATLAB 接口清单 helper |
+| 文档结构调整 | SOAP 或显式 REST 移动章节子树，确认父级/同级顺序，回读内容与关系 | `polarion_move_document_part` |
+| 工作项治理 | 创建/修改/删除、自定义字段、评论、负责人、审批、附件、流程动作、追踪关系 | 生命周期、评审及工作流工具 |
+| 测试与追踪 | 批量结构化测试用例、需求关联，模型/测试外置链接与声明式同步 | `polarion_create_testcases_batch`、`polarion_sync_simulink_trace` |
+| 知识库与影响分析 | 快照差异、受管 vault 三方合并、人工区保留、跨项目适用性与测试证据 | `polarion_sync_vault`、`polarion_analyze_requirement_impact` |
+| 原生需求集更新 | 新建 `.slreqx`；保留 SID/链接的增量同步、冲突检查、删除标记和备份 | `polarion_export_simulink_requirements_package` + MATLAB helpers |
+| 运行诊断与恢复 | 构建版本/摘要、分层权限探测、写操作记录与未知结果核对 | `polarion_diagnose`、`polarion_inspect_write_operation` |
 
-每个 MCP 工具的 description 同时写明“能做什么”和“什么用户诉求下应调用”，并区分容易混淆的相邻工具，帮助 Agent 正确自动选型。完整触发场景见[工具参考](docs/TOOLS.md)。
+![69 个工具的工作流分组](docs/images/tool-map.svg)
 
-完整验证边界见 [功能覆盖矩阵](docs/FUNCTIONAL-COVERAGE.md)。
+## 安装：先取得经过校验的版本
 
-## SRS 候选发现与最新版选择
+运行要求 Node.js **20 或更高版本**。Windows 的安全启动器使用 Windows PowerShell 5.1 和当前用户 DPAPI；Linux/macOS 使用进程环境注入凭据。MATLAB helpers 需要相应 MATLAB、Requirements Toolbox；模型/测试链接还需要对应 Simulink/Simulink Test 产品。本轮原生需求集增强以 **R2023b** 验证。
 
-`polarion_find_srs_documents` 只扫描调用者明确给出的项目集合，使用可配置关键词、阶段顺序、车型匹配规则和最小工作项数量识别候选；结果保留每个项目的扫描范围、截断标记、跳过原因和项目级错误。`polarion_select_latest_srs` 不访问 Polarion，只对候选清单做确定性选择，因此同一输入必然得到同一输出，并逐项解释阶段、状态、版本、更新时间或条目数方面的落选原因。
-
-这两个工具当前明确读取 Polarion `head`。返回值包含 `source_revision: "head"`、`baseline_revision: null` 和基线说明；在尚未提供明确 baseline revision 的情况下，工具不会把当前数据冒充为基线结果。
-
-## 结构化与批量文档导出
-
-`polarion_export_document` 是首选统一入口，可按需组合 PDF、JSON、HTML 和 Markdown，并选择附件资源与 JSON/Markdown 双格式证据报告。`polarion_export_document_snapshot` 保留兼容入口；`polarion_export_document_markdown` 和 `polarion_export_document_assets` 分别用于只取知识库页面或附件资源包。快照包含文档元数据、首页内容、按文档顺序排列的全部工作项、描述、关系、自定义字段和附件清单；`include_attachments=true` 时，附件会写入按工作项分区的资源目录并生成完整映射清单。HTML 对富文本做白名单清洗、把已下载图片改写为本地相对路径，并使用限制性 CSP。
-
-`polarion_validate_markdown_export` 可独立复核已有 Markdown、JSON 快照和附件映射；`polarion_generate_evidence_report` 可对隔离目录中的任意导出集合生成格式有效性、字节数、SHA-256、工作项覆盖率与缺图汇总。两者只允许读取 `POLARION_EXPORT_ROOT` 内的普通文件，并拒绝路径穿越或符号链接逃逸。
-
-`polarion_export_documents_batch` 采用两阶段调用：先以 `execute=false` 生成规范化计划和 64 位 SHA-256 `request_digest`，用户确认后再用相同参数、`expected_digest` 和 `run_id` 执行。每个文档独立记录成功、失败、尝试次数、工作项数、附件数和产物；不可变检查点用于中断恢复，全部完成后生成稳定 `manifest.json`。重复调用相同 `run_id` 会跳过已完成文档并复用相同内容，若计划摘要或内容发生变化则拒绝继续。
-
-批量能力默认最多 20 个文档，并可显式设置文档数、单文档/总工作项数、附件数、附件总字节数、重试次数和节流间隔。它现已支持 Markdown profile，并为每个成功文档自动生成质量结果和证据报告。只有超时或临时传输错误会自动重试；权限、未找到、超限等错误直接进入清单，避免无意义重放。
-
-## Simulink 与测试追踪
-
-`polarion_export_simulink_requirements_package` 是需求进入 Simulink 的首选入口。它输出稳定 ID、父项 ID、Polarion 类型、Simulink Requirements 类型、安全富文本、内容来源、图片解析状态以及模型/测试工件追踪清单。`matlab/polarionImportSimulinkRequirementsPackage.m` 只创建新的需求集，目标存在时拒绝覆盖；导入后验证数量、唯一 ID 和全量覆盖。模块级图片不属于 Tracker 工作项附件，目标 SOAP 无法直接枚举时会输出恢复计划和可选原生 PDF 证据，并默认拒绝生成缺图包；恢复清单中的每个文件都要重新核对大小和 SHA-256，不会用同名工作项附件猜测成功。
-
-v1.2.1 已实际通过 MATLAB R2023b 与 R2025b MCP、Requirements Toolbox、Simulink Test 和 Simulink Agentic Toolkit 双版本验证；默认优先选择 R2023b。测试为隔离模型元素建立 `Implement` 链接，为隔离 Simulink Test 用例建立 `Verify` 链接，导出可供 MCP 使用的声明式清单，并用 `model_overview`、`model_read` 读取真实隔离模型。正式 `.slx` 和正式需求均未改动。
-
-- 点击模型元素可导航到 Polarion 工作项；Polarion 侧可挂接模型/测试对象 URL。
-- 需要 Requirements Toolbox 的实现/验证覆盖率时，优先导入 Polarion ReqIF/ReqIFZ 为可更新的引用需求；URL 直链只解决导航，不替代语义化需求集。
-- 可继续把 Simulink Test 用例以 `Verify` 关系接到同一引用需求，并把报告作为附件回传。
-- `polarion_batch_simulink_trace` 最多接收 100 条映射，先回读所有工作项并生成 SHA-256 摘要；执行确认与项目、操作、数量和摘要绑定，防止预览后映射清单被替换。
-- `polarionExportTraceManifest` 使用 `slreq.getExternalURL` 从 Requirements Toolbox 的真实链接源导出模型/测试导航清单，不手工拼接模型路径。
-- `polarion_sync_simulink_trace` 将期望清单与 Polarion 当前状态对账，分类输出新增、删除、角色变更、冲突和无变化项；只管理显式工作项范围、URL 前缀和角色，摘要绑定当前状态。写前更新时间检查是 best-effort 预检，并非服务器端原子 CAS；Polarion 超链接 SOAP 不支持条件写，因此中断时只返回已确认日志和未知项，不自动回滚，必须重新预检并再次确认。
-- 追踪入口仅接受安全的 HTTP(S) URL；拒绝可执行的 `matlab:` URL。对于本机 MATLAB 导航服务，仅接受 Requirements Toolbox 生成的 `rmiobjnavigate`/`rmitmnavigate` 入口。
-- 清单导出会拒绝“模型块作为 Verify 来源”等语义错误；空期望清单必须显式保留 `ManagedUrlPrefixes`，以便安全清除远端最后一批托管链接。
-- 详细做法与边界见 [Polarion 与 Simulink 追踪](docs/SIMULINK-TRACEABILITY.md)。
-
-## 工作原理
-
-![Architecture](docs/images/architecture.svg)
-
-MCP 进程不抓取网页、不读取浏览器 cookie，也不绕过 Polarion 权限。浏览器自动关联只负责把当前 Polarion 标签页 URL 交给 MCP；需求数据的读取和写入仍全部通过 SOAP MCP 完成。
-
-## Windows 一键安装
-
-### 前置条件
-
-- Windows 10/11
-- Node.js 20 或更高版本
-- Git
-- Codex CLI（`codex` 命令可用）
-- 可访问的 Polarion 服务器，其 `/polarion/ws/services/*?wsdl` 已开放
-- 具有相应项目权限的 Polarion 账号或 PAT
-
-### 1. 克隆
+从 [GitHub Releases](https://github.com/suzike-dev/polarion-mcp-server/releases) 下载 `polarion-mcp-server-1.10.0.zip` 及 `.sha256`，核对 SHA-256 后解压到固定目录，例如 `C:/Tools/PolarionMcp/1.10.0`。归档包含预编译 `dist`、源码、锁文件、脚本、MATLAB helpers 和文档，不包含凭据、业务导出或 node_modules。
 
 ```powershell
-git clone https://github.com/suzike/polarion-mcp-server.git
+Get-FileHash .\polarion-mcp-server-1.10.0.zip -Algorithm SHA256
+Expand-Archive .\polarion-mcp-server-1.10.0.zip -DestinationPath C:\Tools\PolarionMcp\1.10.0
+Set-Location C:\Tools\PolarionMcp\1.10.0
+npm ci --omit=dev --ignore-scripts
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-credentials.ps1 -AuthMode password
+```
+
+已有当前用户的 DPAPI 凭据时可跳过最后一步。密码/PAT 在交互提示中输入，配置只保存非秘密环境项。源码开发使用：
+
+```powershell
+git clone https://github.com/suzike-dev/polarion-mcp-server.git
 cd polarion-mcp-server
+git checkout v1.10.0
+npm ci --ignore-scripts
+npm run verify
 ```
 
-### 2. 安装与注册
+![安装与四步校验](docs/images/install-flow.svg)
 
-交互式安装：
+### Codex
 
-```powershell
-.\scripts\install.ps1
-```
-
-安装器会：
-
-1. 检查 Node.js、npm 和 Codex CLI；
-2. 执行 `npm ci`、严格编译和测试；
-3. 询问 Polarion 地址与认证方式；
-4. 在 Windows 安全凭据提示中录入密码或 PAT；
-5. 备份现有 `~/.codex/config.toml`；
-6. 注册用户级 `polarion` MCP；
-7. 验证 Codex 能读取新配置。
-
-![Installation flow](docs/images/install-flow.svg)
-
-非交互配置示例（凭据仍会通过安全提示输入）：
+Windows 自动注册脚本仅负责 Codex。先安装生产依赖、确认归档校验通过，再运行：
 
 ```powershell
-.\scripts\install.ps1 `
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 `
   -BaseUrl "https://polarion.example.com/polarion" `
   -DefaultProject "MY_PROJECT" `
-  -DefaultDocumentLocation "Requirements/Software Requirements" `
-  -ExportRoot "$env:LOCALAPPDATA\PolarionMcp\exports" `
-  -AuthMode password `
-  -Force
+  -DefaultDocumentLocation "Design/SWR" `
+  -ExportRoot "C:\PolarionExports" -SkipBuild -SkipCredentials
 ```
 
-安装完成后重启 Codex。
+源码安装可省略 `-SkipBuild`，脚本会安装完整依赖、构建并测试。已有同名注册项时，先备份并核对项目、文档及写入限制；`-Force` 会用本次参数替换该项，**不会自动继承旧项的其他环境设置**。需要保留只读策略或白名单时，使用下面的手动配置方式。
 
-### 3. 检查环境
+Codex 用户配置通常在 `~/.codex/config.toml`（设置 `CODEX_HOME` 时以其为准）：
 
-```powershell
-.\scripts\doctor.ps1
-codex mcp get polarion
+```toml
+[mcp_servers.polarion]
+command = "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "C:/Tools/PolarionMcp/1.10.0/scripts/start-secure.ps1"]
+
+[mcp_servers.polarion.env]
+POLARION_BASE_URL = "https://polarion.example.com/polarion"
+POLARION_NODE_PATH = "C:/Program Files/nodejs/node.exe"
+POLARION_PROJECT_ID = "MY_PROJECT"
+POLARION_DOCUMENT_LOCATION = "Design/SWR"
+POLARION_EXPORT_ROOT = "C:/PolarionExports"
 ```
 
-## 凭据处理
+### Claude Code 与 Z Code
 
-![Credential flow](docs/images/credential-flow.svg)
+使用同一个已校验安装目录。Claude Code 用户注册通常位于 `~/.claude.json` 的 `mcpServers`，项目注册也可能来自 `.mcp.json`；Z Code 的配置格式由所用版本决定，当前 CLI 配置使用 `~/.zcode/cli/config.json` 的 `mcp.servers`。应通过客户端配置入口确认实际生效位置，保留其他服务器和不同项目的独立注册项。
 
-凭据绝不会进入仓库或 `config.toml`。Windows 安装流程默认写入：
+下面是共用的**单个服务器对象**，在相应配置容器中以 `polarion` 为键插入。不要用它覆盖整个配置文件。
 
-```text
-%LOCALAPPDATA%\PolarionMcp\credentials.json
+```json
+{
+  "command": "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+  "args": ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "C:/Tools/PolarionMcp/1.10.0/scripts/start-secure.ps1"],
+  "env": {
+    "POLARION_BASE_URL": "https://polarion.example.com/polarion",
+    "POLARION_NODE_PATH": "C:/Program Files/nodejs/node.exe",
+    "POLARION_PROJECT_ID": "MY_PROJECT",
+    "POLARION_DOCUMENT_LOCATION": "Design/SWR",
+    "POLARION_EXPORT_ROOT": "C:/PolarionExports"
+  }
+}
 ```
 
-其中 secret 使用 Windows DPAPI 绑定到当前 Windows 用户加密，文件 ACL 禁用继承并只允许当前用户访问。MCP 启动时，launcher 将 secret 临时注入子进程环境，退出时立即清除。
+修改后重新连接对应 MCP；新进程调用 `polarion_diagnose`（默认不访问远端），核对 `package_version=1.10.0`、工具数量 69 和编译摘要，再调用 `polarion_status` 与业务只读探针。只改磁盘配置不代表已有会话加载了新版本。
 
-重新设置凭据：
+### Linux/macOS 或其他 stdio MCP Host
 
-```powershell
-.\scripts\setup-credentials.ps1 -AuthMode password
-# 或
-.\scripts\setup-credentials.ps1 -AuthMode access_token
-```
+使用 `node /absolute/path/to/dist/index.js`。由系统凭据管理器/进程管理器提供 `POLARION_USERNAME`、`POLARION_PASSWORD`，或 `POLARION_AUTH_MODE=access_token` 与 `POLARION_ACCESS_TOKEN`。不要将秘密放进命令历史、版本库或共享 MCP JSON。Windows 启动器也支持 `-CredentialPath` 指定当前用户可解密的凭据文件。
 
-不同 Polarion 服务器可能禁用 PAT SOAP 登录。此时应使用密码认证，或联系管理员启用 `AccessToken` 认证。
+![凭据只在进程启动时解密](docs/images/credential-flow.svg)
 
-## 使用方法
+## 配置与权限
 
-重启 Codex 后，可以直接说：
-
-```text
-检查 Polarion 连接状态。
-读取项目 MY_PROJECT 的需求文档 Requirements/Software Requirements。
-读取工作项 REQ-123，并列出它的追踪链接。
-查询 MY_PROJECT 中状态为 approved 的 requirement，最多返回 20 条。
-```
-
-### 当前浏览器项目自动关联
-
-![Browser context flow](docs/images/browser-context.svg)
-
-在支持浏览器控制的 MCP Host 中，可以说：
-
-```text
-读取当前浏览器打开的 Polarion 文档前 20 条需求。
-```
-
-Host 从当前激活标签页 URL 中取得 `#/project/{projectId}/...`，再把完整 URL 传入工具的 `polarion_url` 参数。MCP 会校验 URL 必须与配置的 Polarion 服务同源，并自动解析项目和 wiki 文档位置。
-
-如果 Host 没有浏览器能力、同时存在多个无法判断的标签页，或当前标签不是 Polarion，则显式提供 `project_id`。
-
-## 创建、修改与删除
-
-![Write safety gate](docs/images/write-safety.svg)
-
-从 v0.2.4 开始，创建、修改和删除是 MCP 的正常能力，无需额外开启写入开关。每次写操作仍必须显式指定目标，并提供与操作对象精确绑定的确认值。
-
-管理员如需把某个部署固定为只读，或进一步限定可写范围，可以选择配置：
-
-```powershell
-$env:POLARION_WRITES_ENABLED = "false"                  # 可选：固定为只读
-$env:POLARION_WRITE_PROJECT_IDS = "PROJECT_A,PROJECT_B" # 可选：项目白名单
-$env:POLARION_WRITE_DOCUMENT_LOCATIONS = "Design/SWR"   # 可选：文档级白名单
-```
-
-白名单为空时不限制正常业务项目；配置项目白名单后，仅允许命中的项目。配置文档白名单后采用失败关闭策略：只有能明确证明 LiveDoc 位置且命中的写入才允许执行，无法证明文档归属的项目级写入会被拒绝。升级与真实写入自测仍必须使用隔离、可丢弃的 Sandbox，不得借测试修改现有正式需求。生产编辑应满足：用户明确授权、精确确认、可用时提供 `expected_updated` 并发保护，以及写后字段回读验证。
-
-写工具不允许静默使用默认项目。必须显式传入 `project_id` 或 `polarion_url`，并提供精确确认值：
-
-| 操作 | 确认值 |
+| 环境项 | 默认与含义 |
 |---|---|
-| 创建 | `CREATE:<projectId>` |
-| 修改 | `UPDATE:<projectId>:<workItemId>` |
-| 建立追踪关系 | `LINK:<projectId>:<sourceId>:<role>:<targetId>` |
-| 解除追踪关系 | `UNLINK:<projectId>:<sourceId>:<role>:<targetId>` |
-| 删除 | `DELETE:<projectId>:<workItemId>` |
-| 负责人 | `ASSIGNEE:<projectId>:<workItemId>:<operation>:<userId>` |
-| 审批 | `APPROVAL:<projectId>:<workItemId>:<operation>:<userId>:<status-or-none>` |
-| 附件 | `ATTACHMENT:<projectId>:<workItemId>:<operation>:<attachmentId-or-new>` |
-| Simulink 追踪 | `SIMULINK_TRACE:<projectId>:<workItemId>:<operation>:<url>` |
-| 批量 Simulink 追踪 | `BATCH_SIMULINK_TRACE:<projectId>:<operation>:<count>:<digest>` |
-| 声明式 Simulink 同步 | `SYNC_SIMULINK_TRACE:<projectId>:<digest>` |
-| 批量流程 | `BATCH_WORKFLOW:<projectId>:<actionId>:<count>:<digest>` |
+| `POLARION_BASE_URL` | 必填，Portal 根地址；包含实例使用的 `/polarion`，不含凭据、查询或片段 |
+| `POLARION_AUTH_MODE` | `password`；也支持 `access_token` |
+| `POLARION_PROJECT_ID` / `POLARION_DOCUMENT_LOCATION` | 可选读取默认上下文；业务写入仍需明确项目 |
+| `POLARION_NODE_PATH` | Windows launcher 使用的 Node 绝对路径 |
+| `POLARION_EXPORT_ROOT` | 默认系统临时目录下 `polarion-mcp-exports`；建议明确设置持久绝对目录 |
+| `POLARION_TIMEOUT_MS` | 默认 30000；整数 1000–120000 |
+| `POLARION_WRITES_ENABLED` | 默认可写；显式 `false` 将部署限制为 Polarion 只读 |
+| `POLARION_WRITE_PROJECT_IDS` | 可选，逗号分隔的写入项目白名单 |
+| `POLARION_WRITE_DOCUMENT_LOCATIONS` | 可选，逗号分隔的文档白名单；归属不能证明时拒绝写入 |
+| `POLARION_ALLOW_INSECURE_HTTP` | 非本机 HTTP 测试服务器需显式 `true`；正常部署使用 HTTPS |
 
-示例对话：
+工具参数 `output_directory` 是导出根目录内的相对路径。相同内容可以复用，不同内容禁止覆盖；快照、附件和检查点使用字节数与 SHA-256 复核。`polarion_sync_vault` 是明确目标目录的受管同步入口，另有备份、冲突和恢复约束。
 
-```text
-在 MY_PROJECT 创建一条 task，标题为“接口检查”。执行前先给我预览并询问确认。
-```
+## 三条常用工作流
 
-Host 应先展示项目、类型、标题和描述；只有用户明确确认后才传入确认字符串。Polarion 仍会执行账号权限、类型配置、工作流和审计检查。
+### 1. 大文档与历史证据
 
-### 维护追踪关系
-
-先读取目标项目允许使用的链接角色，再建立或解除关系：
+让 Agent 先定位文档、查看读取能力，再导出或分页：
 
 ```text
-列出 MY_PROJECT 中可用的追踪关系角色。
-使用 verifies 角色建立 REQ-123 到 TEST-456 的追踪关系；执行前展示目标并询问确认。
-解除 REQ-123 到 TEST-456 的 verifies 关系；执行前展示影响并询问确认。
+读取 MY_PROJECT 的 Design/SWR，按章节解释正文与附件来源。
+每次只展示 30 条，保留游标，后续从上次位置继续。
+将指定数字 revision 的文档导出为 JSON、PDF 和附件包，并报告缺图、覆盖率和哈希。
 ```
 
-关系方向以源工作项为起点。建立和解除操作仅支持同一项目内的两个工作项，并在操作后重新读取源工作项，确认目标 URI 与角色确实出现或消失。
+分页在首次调用捕获数据，续页不重读前页；HEAD 捕获不是服务器原子基线。历史导出必须指定数字 `baseline_revision`；文档和工作项 URI、附件及模块图片均固定同一 revision，不用 HEAD 内容补缺。服务器在指定版本上即时生成的 PDF，其版式与字体仍由当前导出引擎决定，不能称作当年归档文件的原始字节。
 
-## 手动运行与其他 MCP Host
+批量导出先 `execute=false` 取得 `request_digest`，再用同计划、`expected_digest`、`run_id` 执行；`background=true` 启动独立 worker。取消在文档/附件边界生效，之后按原计划续跑。HTTP Range 仅在服务端提供强 ETag 等必要条件时启用；SOAP Base64 附件按完整文件恢复。
 
-构建：
+### 2. 修改表格、章节和工作项
+
+![预览、确认、写入与独立回读](docs/images/write-safety.svg)
+
+业务写工具要求明确项目、与目标绑定的确认值；复杂表格、章节移动、批量操作还要求预览摘要。授权可以沿用用户已明确批准的范围，工具确认值用于绑定实际参数。Polarion 始终执行账号、工作流和业务必填字段权限。
+
+章节移动默认 SOAP；显式 REST 失败后不会换通道重放。回读检查身份、正文、自由正文、父子层级、同级顺序和关系。表格编辑保留非目标内容；Excel 往返以隐藏来源清单绑定原表，仅接受支持的值修改，公式或结构漂移会被拒绝。详见[表格说明](docs/TABLE-EXCHANGE.md)。
+
+可选 `write_operation_id` 支持跨进程结果追踪；响应丢失时通过 `polarion_inspect_write_operation` 核对当前状态。写前更新时间检查是 best-effort 预检，不是服务器原子 CAS；未知结果不自动重放。
+
+### 3. 原生 Simulink Requirements 与知识库
+
+`polarion_export_simulink_requirements_package` 默认自动恢复模块图片并要求图片完整。包包含稳定 ID、父子层级、原始来源、安全富文本、图片清单和追踪信息。MATLAB 中使用：
+
+```matlab
+addpath('C:/Tools/PolarionMcp/1.10.0/matlab');
+result = polarionImportSimulinkRequirementsPackage( ...
+    'C:/PolarionExports/package.json', ...
+    'C:/PolarionExports/Requirements.slreqx');
+```
+
+新建导入拒绝覆盖已有目标。既有需求集用 `polarionSyncSimulinkRequirementsPackage` 预览后增量更新，保留 SID 与人工链接；旧文件首次接管要求 `BasePackageFile`。文字开头的多行 HTML 经过显示适配，保留原始同步基线与比较符。详见[MATLAB 增量更新](docs/MATLAB-INCREMENTAL.md)与[追踪说明](docs/SIMULINK-TRACEABILITY.md)。
+
+Obsidian 同步仅维护明确目标下的受管子树，保留人工区和人工编辑；冲突时整批不写，源删除保留证据。跨项目影响传播需要明确适用性，测试证据必须匹配需求摘要和工件版本；缺失结果保持 unknown/requires_review。详见[知识库与影响分析](docs/KNOWLEDGE-IMPACT.md)。
+
+## 架构与浏览器上下文
+
+![MCP、传输与原生工件](docs/images/architecture.svg)
+
+服务器使用 TypeScript 与 stdio MCP。主体数据与写操作使用目标 WSDL 的 SOAP 接口；模块资源使用实例支持的 REST 或同源模块下载入口；章节移动也提供显式 REST。模块入口可使用已配置账号进行同源表单登录，不读取浏览器 Cookie。
+
+![浏览器 URL 只提供目标上下文](docs/images/browser-context.svg)
+
+浏览器能力由 Host 提供：Host 把当前页 URL 交给 `polarion_url`，服务端校验实例和项目一致性。仓库不包含浏览器扩展。协议与恢复状态详见[架构](docs/ARCHITECTURE.md)。
+
+## 验证、升级与已知边界
 
 ```powershell
-npm ci
-npm run build
+npm run verify
+npm audit --omit=dev --registry=https://registry.npmjs.org
+npm run package:release
 ```
 
-Windows 推荐使用安全 launcher：
+`verify` 包含严格编译、单元/协议/故障恢复测试、69 工具烟测、SVG 和源码/历史敏感信息检查。原生 MATLAB、Excel 和真实 Polarion 验收另行记录，不能由单元测试替代。发布前复查与当前统计见 [RELEASE-REVIEW.md](docs/RELEASE-REVIEW.md)。
 
-```powershell
-$env:POLARION_BASE_URL = "https://polarion.example.com/polarion"
-$env:POLARION_PROJECT_ID = "MY_PROJECT"          # 可选
-$env:POLARION_NODE_PATH = (Get-Command node).Source
-$env:POLARION_EXPORT_ROOT = "$env:LOCALAPPDATA\PolarionMcp\exports" # 可选；必须为绝对路径
-.\scripts\start-secure.ps1
-```
+当前实例已验证授权临时 LiveDoc 的四次 SOAP 子树移动及对象清理；固定历史版本已读取 407 条需求、40 个工作项附件、9 张模块图片和 190 页 PDF；R2023b 完整需求集回读 457 条需求、456 条父子关系、155 处图片引用。本轮没有修改既有正式模型或正式需求。
 
-Linux/macOS 可由密码管理器或进程管理器提供环境变量，再运行：
+部署边界：
 
-```bash
-export POLARION_BASE_URL="https://polarion.example.com/polarion"
-export POLARION_AUTH_MODE="access_token"
-export POLARION_ACCESS_TOKEN="$(your-secret-manager read polarion-token)"
-node dist/index.js
-```
+- 权限取决于实例。SOAP 登录成功不等于 REST、查询、附件或写入均可用；目标实例 REST 资源返回 403，不能据此认定所有 Polarion 没有该 API。
+- SRS 自动发现读取 HEAD；历史读取需要调用者给定数字 revision。通用查询窗口上限与持久化分页的捕获上限见各工具 schema；截断会明确报告。
+- 模块 HTTP 续传、REST 章节动作和项目特有工作流需在目标实例满足合约/权限；跨主机共享目录没有分布式任务锁。
+- 复杂 HTML、非法合并、未识别布局不会自动猜测。I/O 静态清单与影响报告不代表编译、MIL/SIL 或车辆验证。
+- 最新原生增量与显示修复以 R2023b 验证；历史 R2025b 追踪验证不等于本轮全部功能已在 R2025b 重测。显示内容和警告已回读，未作逐像素视觉验收。
 
-不要把 secret 写入已跟踪的 `.env` 文件或 MCP JSON 配置。
+升级时安装新版本到独立目录、备份各客户端真实配置、只替换对应服务路径，保留默认项目、文档、只读策略与白名单。重新连接后逐个调用 `polarion_diagnose` 与业务只读探针；保留旧目录和配置备份可回退。`scripts/uninstall.ps1` 只移除 Codex 注册，`-RemoveCredentials` 还会删除当前用户的共享凭据，其他客户端可能仍依赖它。
 
-## 更新与卸载
+**恢复记录兼容性：** 1.10.0 为批量计划和写操作记录绑定实例。旧版未绑定实例的批量清单须使用新 `run_id` 重新建立计划；旧写记录保留供人工核对，不在新连接上自动重放或回读。已有导出文件不会因此删除。
 
-更新：
-
-```powershell
-git pull --ff-only
-npm ci
-npm test
-npm run build
-```
-
-卸载注册但保留加密凭据：
-
-```powershell
-.\scripts\uninstall.ps1
-```
-
-同时删除当前 Windows 用户的加密凭据：
-
-```powershell
-.\scripts\uninstall.ps1 -RemoveCredentials
-```
-
-## 验证和开发
-
-```powershell
-npm test                 # 严格编译 + 单元/契约测试
-npm run smoke            # MCP 协议和 51 个工具清单
-npm run integration:matlab # 隔离 MATLAB/Simulink/Requirements Toolbox 闭环
-npm audit --omit=dev --registry=https://registry.npmjs.org # 生产依赖漏洞检查
-npm run integration:matlab:matrix                         # R2023b 优先，随后验证 R2025b
-```
-
-认证集成测试需要自行设置非秘密目标参数：
-
-```powershell
-$env:POLARION_BASE_URL = "https://polarion.example.com/polarion"
-$env:POLARION_TEST_PROJECT_ID = "SANDBOX_PROJECT"
-$env:POLARION_TEST_DOCUMENT_LOCATION = "Requirements/Test Document"
-$env:POLARION_TEST_WORK_ITEM_ID = "REQ-1"
-npm run integration:secure
-```
-
-真实写入自测与正常编辑采用不同的隔离规则。只有在得到明确授权，并确认允许在目标项目创建和删除脚本自有临时项、绝不把既有内容作为测试数据后才设置：
-
-```powershell
-$env:POLARION_TEST_PROJECT_ID = "MY_PROJECT"
-$env:POLARION_TEST_SANDBOX_ACK = "ISOLATED_TEMP_ITEMS_ONLY:MY_PROJECT"
-$env:POLARION_CONFIRM_LIVE_WRITE_TEST = "FULL_ISOLATED_GOVERNANCE_TRACE_TEST:MY_PROJECT"
-npm run integration:write-self-test
-```
-
-每次运行只创建两条全新的项目级临时 `task`，验证字段修改、评论、工作项关系、附件、历史、Simulink 超链接、声明式同步和批量流程预检；只有项目提供安全可用的负责人、审批和流程前置条件时才完成对应现场写入，否则明确报告 partial。无论成功或失败，清理分支都会删除两条临时项并重新连接复查。测试不会把临时项加入 LiveDoc，也不会修改任何既有工作项；Polarion 仍可能保留测试审计历史。
-
-## 已知条件与限制
-
-- `polarion_query_work_items` 需要对应 SOAP 查询权限；有些账号能直接读取已知 ID，但不能执行全局 Lucene 查询。
-- `polarion_query_work_items` 支持 `offset`/`limit`，并通过独立计数请求返回真实总数；当前通用SOAP接口没有原生offset，因此一次最多读取前1000条结果中的一个窗口。
-- 工作项类型、状态和工作流因 Polarion 项目而异，创建工具不提供通用默认类型。
-- 正式状态流转应先读取可用动作并使用 `polarion_perform_work_item_action`；直接更新 `status` 仅适用于用户明确要求且服务器允许直接字段修改的场景。
-- 创建到 LiveDoc 的 SOAP 请求具有契约测试，但发布前没有在正式文档中执行破坏性验证。
-- 当前浏览器自动关联由 MCP Host 编排，不是 MCP 直接读取浏览器。
-- Windows DPAPI 安装脚本仅支持 Windows；其他系统使用环境变量或自行接入系统 keychain。
-
-## 文档
-
-- [安装与故障排查](docs/INSTALLATION.md)
-- [架构](docs/ARCHITECTURE.md)
-- [功能覆盖矩阵](docs/FUNCTIONAL-COVERAGE.md)
-- [工具参数参考](docs/TOOLS.md)
-- [Polarion 与 Simulink 追踪](docs/SIMULINK-TRACEABILITY.md)
-- [安全模型](docs/SECURITY-MODEL.md)
-- [变更记录](CHANGELOG.md)
-- [贡献指南](CONTRIBUTING.md)
-- [安全策略](SECURITY.md)
-
-## License
-
-[MIT](LICENSE) © 2026 suzike
+更多文档：[安装排障](docs/INSTALLATION.md) · [功能覆盖](docs/FUNCTIONAL-COVERAGE.md) · [能力详解](docs/COMPLETION.md) · [安全模型](docs/SECURITY-MODEL.md) · [更新记录](CHANGELOG.md) · [完整验证](VERIFICATION.md)。

@@ -31,6 +31,7 @@ export interface BatchPlanItem {
 
 export interface BatchPlan {
   schema_version: "1.0";
+  instance?: string | undefined;
   formats: SnapshotFormat[];
   markdown_profile?: "generic" | "obsidian_swrs_wiki" | undefined;
   include_attachments: boolean;
@@ -61,13 +62,15 @@ export interface BatchManifestEntry {
   artifacts?: unknown[] | undefined;
   error_code?: string | undefined;
   error_message?: string | undefined;
+  attachment_progress?: { processed: number; total: number; bytes: number; downloaded_this_attempt: number; reused_this_attempt: number } | undefined;
+  pause_reason?: "attachment_budget" | "cancelled" | undefined;
 }
 
 export interface BatchManifest {
   schema_version: "1.0";
   run_id: string;
   request_digest: string;
-  status: "running" | "completed" | "partial";
+  status: "running" | "completed" | "partial" | "paused";
   started_at: string;
   completed_at?: string | undefined;
   plan: BatchPlan;
@@ -150,6 +153,7 @@ function safeSegment(value: string): string {
 }
 
 export function createBatchPlan(input: {
+  instance?: string | undefined;
   documents: Array<{ project_id: string; document_location: string }>;
   formats: SnapshotFormat[];
   includeAttachments: boolean;
@@ -178,6 +182,7 @@ export function createBatchPlan(input: {
   });
   const plan: BatchPlan = {
     schema_version: "1.0",
+    ...(input.instance ? { instance: input.instance } : {}),
     formats: [...new Set(input.formats)].sort(),
     ...(input.formats.includes("markdown") ? { markdown_profile: input.markdownProfile ?? "obsidian_swrs_wiki" } : {}),
     include_attachments: input.includeAttachments,
@@ -207,6 +212,7 @@ export function createBatchManifest(runId: string, requestDigest: string, plan: 
 }
 
 export function classifyExportError(error: unknown): string {
+  if (error && typeof error === "object" && "code" in error && ["source_changed", "cache_integrity_failed", "cache_artifact_missing"].includes(String(error.code))) return String(error.code);
   const message = error instanceof Error ? error.message : String(error);
   if (/permission|forbidden|unauthori[sz]ed|access denied|403/i.test(message)) return "permission_denied";
   if (/not found|does not exist|不存在|404/i.test(message)) return "not_found";

@@ -46,7 +46,7 @@ while any(pending)
             continue;
         end
         args = {'Id', char(id), 'Summary', char(localField(item, 'summary', id)), ...
-            'Description', char(localField(item, 'description_html', ""))};
+            'Description', polarionPrepareRequirementsDescription(localField(item, 'description_html', ""))};
         if parentId == ""
             requirement = add(reqSet, args{:});
         else
@@ -88,7 +88,8 @@ end
 result = struct('packageFile', char(packageFile), 'reqSetFile', reqSet.Filename, ...
     'importedCount', numel(actual), 'uniqueIdCount', numel(unique(actualIds)), ...
     'unresolvedInlineAssetCount', numel(package.audit.unresolved_inline_assets), ...
-    'verified', verified, 'matlabRelease', version('-release'));
+    'verified', verified, 'matlabRelease', version('-release'), ...
+    'descriptionRendering', 'explicit_rich_text_fragment_v1');
 end
 
 function item = localItem(items, index)
