@@ -55,7 +55,7 @@
     "prepublishOnly": "npm run verify"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "2.4.0",

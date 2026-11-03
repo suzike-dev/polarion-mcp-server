@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/suzike-dev/polarion-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/suzike-dev/polarion-mcp-server/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/badge/version-1.10.0-087f8c)](https://github.com/suzike-dev/polarion-mcp-server/releases/tag/v1.10.0)
-[![Node](https://img.shields.io/badge/Node.js-%3E%3D20-43853d)](package.json)
+[![Node](https://img.shields.io/badge/Node.js-%3E%3D22.12-43853d)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-64748b)](LICENSE)
 
 让 Codex、Claude Code、Z Code 和其他兼容 stdio MCP 的客户端直接读取、分析和维护 Polarion，并把需求变成可追溯的离线文档、知识库和原生 Simulink Requirements 工件。
@@ -36,7 +36,7 @@
 
 ## 安装：先取得经过校验的版本
 
-运行要求 Node.js **20 或更高版本**。Windows 的安全启动器使用 Windows PowerShell 5.1 和当前用户 DPAPI；Linux/macOS 使用进程环境注入凭据。MATLAB helpers 需要相应 MATLAB、Requirements Toolbox；模型/测试链接还需要对应 Simulink/Simulink Test 产品。本轮原生需求集增强以 **R2023b** 验证。
+运行要求 Node.js **22.12 或更高版本**。Windows 的安全启动器使用 Windows PowerShell 5.1 和当前用户 DPAPI；Linux/macOS 使用进程环境注入凭据。MATLAB helpers 需要相应 MATLAB、Requirements Toolbox；模型/测试链接还需要对应 Simulink/Simulink Test 产品。本轮原生需求集增强以 **R2023b** 验证。
 
 从 [GitHub Releases](https://github.com/suzike-dev/polarion-mcp-server/releases) 下载 `polarion-mcp-server-1.10.0.zip` 及 `.sha256`，核对 SHA-256 后解压到固定目录，例如 `C:/Tools/PolarionMcp/1.10.0`。归档包含预编译 `dist`、源码、锁文件、脚本、MATLAB helpers 和文档，不包含凭据、业务导出或 node_modules。
 

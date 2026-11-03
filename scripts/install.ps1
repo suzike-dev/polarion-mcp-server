@@ -27,14 +27,14 @@ $node = Get-Command node -ErrorAction SilentlyContinue
 $npm = Get-Command npm -ErrorAction SilentlyContinue
 $codex = Get-Command codex -ErrorAction SilentlyContinue
 if (-not $node -or -not $npm) {
-    throw 'Node.js 20+ and npm are required. Install Node.js, reopen PowerShell, and rerun this installer.'
+    throw 'Node.js 22.12+ and npm are required. Install Node.js, reopen PowerShell, and rerun this installer.'
 }
 if (-not $codex) {
     throw 'Codex CLI is required for automatic registration. Install or update Codex, then rerun this installer.'
 }
-$nodeMajor = [int]((& $node.Source --version).TrimStart('v').Split('.')[0])
-if ($nodeMajor -lt 20) {
-    throw "Node.js 20+ is required; detected $(& $node.Source --version)."
+$nodeVersion = [Version]((& $node.Source --version).TrimStart('v'))
+if ($nodeVersion -lt [Version]'22.12.0') {
+    throw "Node.js 22.12+ is required; detected $nodeVersion."
 }
 
 if (-not $BaseUrl) {

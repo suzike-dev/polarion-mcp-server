@@ -63,7 +63,9 @@ test("sliced failures do not starve later documents or create infinite backgroun
     let state: any;
     for (let attempt = 0; attempt < 100; attempt++) {
       state = await call("polarion_get_export_run", { run_id: "background" });
-      if (!state.background_job.active) break;
+      // Manifest, runtime lease and last event are observed separately; a
+      // worker may finish between those reads. Wait for all terminal evidence.
+      if (!state.background_job.active && state.status === "partial" && state.background_job.last_event?.status === "partial") break;
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     assert.equal(state.background_job.active, false, JSON.stringify(state));

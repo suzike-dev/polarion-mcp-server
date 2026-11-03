@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="430" viewBox="0 0 1200 430" role="img"><title>一个 MCP，连接源数据与工程工具</title><desc>stdio MCP · TypeScript · Node.js 20+；HOST，Codex / Claude / Z Code，自然语言与明确操作意图；SERVER，69 工具与恢复状态，SOAP / REST / 同源模块入口；ARTIFACTS，Polarion + 本地工件，文档 / Excel / MATLAB / vault</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="430" viewBox="0 0 1200 430" role="img"><title>一个 MCP，连接源数据与工程工具</title><desc>stdio MCP · TypeScript · Node.js 22.12+；HOST，Codex / Claude / Z Code，自然语言与明确操作意图；SERVER，69 工具与恢复状态，SOAP / REST / 同源模块入口；ARTIFACTS，Polarion + 本地工件，文档 / Excel / MATLAB / vault</desc>
 <rect width="1200" height="430" rx="24" fill="#0b1627"/>
 <path d="M36 42h72" stroke="#42dbc2" stroke-width="5"/>
 <text x="36" y="100" fill="#f5f9ff" font-size="36" font-family="Segoe UI,Microsoft YaHei,sans-serif" font-weight="700">一个 MCP，连接源数据与工程工具</text>
-<text x="36" y="140" fill="#a8bbd4" font-size="20" font-family="Segoe UI,Microsoft YaHei,sans-serif">stdio MCP · TypeScript · Node.js 20+</text>
+<text x="36" y="140" fill="#a8bbd4" font-size="20" font-family="Segoe UI,Microsoft YaHei,sans-serif">stdio MCP · TypeScript · Node.js 22.12+</text>
 <rect x="36" y="184" width="360" height="184" rx="16" fill="#14263d" stroke="#2c425d"/>
 <text x="58" y="222" fill="#42dbc2" font-size="18" font-family="Segoe UI,sans-serif" font-weight="700">HOST</text>
 <text x="58" y="277" fill="#f5f9ff" font-size="22" font-family="Segoe UI,Microsoft YaHei,sans-serif">Codex / Claude / Z Code</text>
